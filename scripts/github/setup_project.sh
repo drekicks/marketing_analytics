@@ -127,11 +127,11 @@ ensure_project() {
 configure_status_field() {
   local fields wanted current
   fields=$(gh project field-list "$PROJECT_NUMBER" --owner "$OWNER" --format json)
-  STATUS_FIELD_ID=$(echo "$fields" | jq -r '.fields[] | select(.name == "Status") | .id')
+  STATUS_FIELD_ID=$(echo "$fields" | jq -r '.fields[] | select(.name == "Status") | .id' | tr -d '\r')
   [ -n "$STATUS_FIELD_ID" ] || die "Project has no Status field."
 
   wanted="Backlog|Ready|In Progress|In Review|Done"
-  current=$(echo "$fields" | jq -r '[.fields[] | select(.name == "Status") | .options[].name] | join("|")')
+  current=$(echo "$fields" | jq -r '[.fields[] | select(.name == "Status") | .options[].name] | join("|")' | tr -d '\r')
 
   if [ "$current" != "$wanted" ]; then
     # The built-in Status field starts as Todo / In Progress / Done. Replacing the
@@ -155,11 +155,11 @@ configure_status_field() {
   else
     echo "  Status options already set"
   fi
-  STATUS_OPTIONS_JSON=$(echo "$fields" | jq -c '[.fields[] | select(.name == "Status") | .options[]]')
+  STATUS_OPTIONS_JSON=$(echo "$fields" | jq -c '[.fields[] | select(.name == "Status") | .options[]]' | tr -d '\r')
 }
 
 status_option_id() {  # option name
-  echo "$STATUS_OPTIONS_JSON" | jq -r ".[] | select(.name == \"$1\") | .id"
+  echo "$STATUS_OPTIONS_JSON" | jq -r ".[] | select(.name == \"$1\") | .id" | tr -d '\r'
 }
 
 # ---------------------------------------------------------------- issues
