@@ -41,6 +41,16 @@ The generator (`superformlabs/GA4-BigQuery-export-data-generator`, package `ga4s
   - About 500 new visitors per day.
   - `user_id_share: 0`, so there is no user_id, and only `user_pseudo_id` links a visitor's sessions.
 
+**Lead value varies (your decision).** Pipeline value per lead must not be a flat $150. The Sprint 1 spike picks the first option that works:
+1. **Generator-native:** use it if `property.yaml` supports a value distribution or a value per form or lead source.
+2. **dbt seed `lead_value_tiers.csv`** (the default fallback):
+   - Maps the `team_size` band from the same visitor's `pricing_calculator_use` event to an expected deal value, for example 1–10 → $80, 11–50 → $150, 51–200 → $400, 200+ → $900.
+   - Leads with no calculator use get the median tier.
+   - It is computed in `int_ga4__sessions`, so the rule stays visible and editable, which suits a B2B story ("bigger companies are bigger pipeline").
+3. **Last resort:** tiers by `lead_source` (website vs webinar).
+
+In every case, `lead_value_source` is recorded so the AI can say how pipeline was estimated.
+
 ### 1b. Email and paid: new synthetic generator
 
 `tools/synthetic_data_creation/digital_generation.py --date D` produces one day of data. It reads the campaign calendar seed and the GA4 sessions already loaded for that day (per `utm_campaign`), so the numbers stay coherent:
@@ -147,7 +157,7 @@ These go in a new `knowledge/digital_metrics.md` with the caveats: Apple Mail pr
   - `user_pseudo_id` is a cookie/device ID, so cross-device and consent-denied journeys break.
   - No view-through credit.
   - Platform-reported conversions differ from GA4, and both are shown side by side.
-- **"Did email clickers convert on site?"** is answered at campaign level: ESP clicks → GA4 email sessions (click-to-visit) → leads. Person-level linkage would need a hashed user_id, which the lead-gen template doesn't generate (see open questions).
+- **"Did email clickers convert on site?"** is answered at campaign level in v1 (your decision): ESP unique clicks → GA4 email sessions (click-to-visit) → leads and pipeline. The prompt states that this is an aggregate funnel, not person-level matching. Person-level linkage via a hashed user_id is in the backlog as a future idea and is not planned.
 
 ### 3d. New dbt tests
 
@@ -296,9 +306,9 @@ Effort: S ≤ ½ day, M = 1–2 days, L = 3–4 days. Each story is one issue wi
 
 **Sprint 1: one static day, raw → marts** (smallest end-to-end data slice)
 1. *epic:ga4-ingestion*, **M**. As the analyst, I want the lead-gen generator running with my campaigns, so GA4 UTMs match my email and paid data.
-   - ACs: config committed; one day loaded to BigQuery; `utm_campaign` values in `events_D` match the calendar seed (pytest); daily row count and size recorded in the README.
+   - ACs: config committed; one day loaded to BigQuery; `utm_campaign` values in `events_D` match the calendar seed (pytest); daily row count and size recorded in the README; lead-value option chosen (generator-native vs team_size seed) and the `team_size` coverage on leads recorded.
 2. *epic:data-model*, **S**. As the analyst, I want a campaign calendar seed and UTM/event mapping seeds, so no rules are hard-coded.
-   - ACs: 3 seeds load; `dbt seed` passes; pytest checks seed against generator YAML.
+   - ACs: 4 seeds load (calendar, event map, UTM rules, `lead_value_tiers`); `dbt seed` passes; pytest checks seed against generator YAML; test that tiers don't overlap and every value is > 0.
 3. *epic:ga4-ingestion*, **M**. As the analyst, I want one GA4 day extracted from BigQuery into `raw_ga4.events` idempotently.
    - ACs: reconciliation count matches; a rerun leaves the row count unchanged; `pipeline_loader` role created.
 4. *epic:email-paid*, **M**. As the analyst, I want that day's email and paid data generated consistently with GA4.
@@ -357,11 +367,8 @@ Effort: S ≤ ½ day, M = 1–2 days, L = 3–4 days. Each story is one issue wi
    - which field carries the UTMs (`collected_traffic_source` vs `session_traffic_source_last_click`)
    - the actual daily volume
    - whether returning visitors give enough multi-session paths for multi-touch to differ from last-click
-2. **Pipeline = a constant $150 per lead**, so "pipeline per $" just equals leads per $ × 150. Options:
-   - a) vary lead value by form/team_size in the config
-   - b) add a tiny synthetic CRM opportunity table later
-   - Your call.
-3. **Person-level "email clicker" linkage isn't possible** without a user_id. Is the campaign-level funnel enough for v1?
+2. **Resolved: lead value varies.** It uses generator config if supported, otherwise the `lead_value_tiers` seed by team_size (§1a). Remaining risk: the generator may not emit `team_size` for enough converting visitors. The spike checks coverage, and if it is under ~30%, the lead_source tiers are used instead.
+3. **Resolved: the campaign-level email funnel is enough for v1.**
 4. **Logical replication:** Neon publishes `campaign_results` with no replica identity, so DELETEs fail there. If the publication is `FOR ALL TABLES`, the new raw tables need primary keys (planned) or `replica identity full`. This needs checking in Neon before Sprint 1 story 3.
 5. **dbt mart tables are rebuilt before their own tests run.** The design puts data checks upstream; full write-audit-publish is a stretch.
 6. **BigQuery sandbox tables expire after 60 days.** That is fine because Neon holds history and regeneration is deterministic, but backfills older than 60 days must regenerate first.
