@@ -237,7 +237,7 @@ Any failed step stops the job.
 |---|---|---|---|
 | BigQuery sandbox (no card) | 10 GB storage, 1 TB queries/month, tables expire after 60 days, no DML (load jobs are fine) | <0.5 GB, <1 GB scanned | $0 |
 | Neon Free | 0.5 GB per project, about 100 CU-hours/month, autosuspend | ~0.3 GB steady state with retention; daily job about 5 min of compute | $0 (paid tier only if you outgrow it) |
-| GitHub Actions | Free on public repos; 2,000 min/month if private | ~5–8 min/day ≈ 200 min/month | $0 |
+| GitHub Actions | Free and unlimited on public repos (this repo is public); schedules pause after 60 days without repo activity | ~5–8 min/day ≈ 200 min/month | $0 |
 | Render | Existing Chainlit starter service | unchanged | unchanged (~$7) |
 | OpenAI | Only the app; slightly larger context in digital mode | small increase | ~cents to a few $ |
 
@@ -331,7 +331,7 @@ Effort: S ≤ ½ day, M = 1–2 days, L = 3–4 days. Each story is one issue wi
 10. *epic:daily-refresh*, **M**. 3-day lookback, missing-day "waiting" status, backfill inputs, and the `ops.pipeline_runs` log.
     - ACs: a 7-day backfill gives the same counts as two runs; a missing day exits cleanly.
 11. *epic:daily-refresh*, **S**. Failure alert issue, least-privilege secrets, and documented secret setup.
-    - ACs: a forced failure opens or comments on the `pipeline-failure` issue.
+    - ACs: a forced failure opens or comments on the `pipeline-failure` issue; the monthly keepalive step re-enables the workflow (checked with a manual dispatch); no secret or row data appears in a sample run log.
 12. *epic:daily-refresh*, **S**. 45-day raw retention plus a size check step.
     - ACs: the step logs table sizes; the database stays under 0.4 GB.
 
@@ -373,7 +373,12 @@ Effort: S ≤ ½ day, M = 1–2 days, L = 3–4 days. Each story is one issue wi
 5. **dbt mart tables are rebuilt before their own tests run.** The design puts data checks upstream; full write-audit-publish is a stretch.
 6. **BigQuery sandbox tables expire after 60 days.** That is fine because Neon holds history and regeneration is deterministic, but backfills older than 60 days must regenerate first.
 7. **Neon free storage (0.5 GB):** retention plus volume tuning should hold. If you'd rather keep all raw events, budget for a paid Neon tier.
-8. **Is the repo public?** That decides whether GitHub Actions minutes are free.
+8. **Resolved: the repo is public.** GitHub Actions minutes are free, which keeps the monthly cost at $0 plus the existing Render service. Being public also brings three consequences that the plan covers:
+   - **GitHub turns off scheduled workflows in public repos after 60 days with no repository activity.** A data-only pipeline doesn't commit, so it could quietly stop. Mitigation (story 11):
+     - Add a monthly keepalive step that re-enables the workflow through the REST API (`PUT /repos/{owner}/{repo}/actions/workflows/{id}/enable`, using `GITHUB_TOKEN` with `actions: write`).
+     - The "data as of" line in the app makes a stall visible within a day.
+   - **Workflow logs and alert issues are public.** Scripts log only counts and dates, never connection strings or row samples. Secrets come only from repo secrets, which GitHub masks in logs. Alert issues contain only the failed step name and a link to the run.
+   - **Pull requests from forks never receive secrets.** The daily workflow runs only on `schedule` and `workflow_dispatch`, never on `pull_request`.
 9. **Weekly and daily dbt builds overlap:** shared concurrency group (planned).
 10. **Timezones:** GA4 dates are in the property's timezone (Chicago) and the job runs in UTC. D = yesterday in Chicago.
 
