@@ -102,3 +102,30 @@ python -m tools.digital.extract_ga4 --date 2026-11-24 --project clarimotive-ga4-
   replication slots, so DELETE works; the primary key is kept anyway.
 - Verified 2026-12-01: 2026-11-24 loaded 6,943 rows (counts match); a rerun left 6,943; a missing day exited 3.
   As `pipeline_loader`, UPDATE, TRUNCATE, CREATE TABLE and reading the marts or `public` are all refused.
+
+## Email and paid generator → Neon `raw_digital` (issue #27)
+
+```bash
+python -m tools.synthetic_data_creation.digital_generation --date 2026-11-24 [--dry-run]
+```
+
+Run it after the GA4 day is in `raw_ga4.events`; it exits 3 if it isn't. It reads the calendar seed and
+that day's GA4 sessions and leads per campaign, then works backwards so the three sources reconcile:
+
+| Table (grain) | How the numbers are made |
+|---|---|
+| `raw_digital.paid_daily` (date × platform × campaign × ad group) | clicks = GA4 sessions ÷ landing rate 0.80–0.95; impressions = clicks ÷ CTR (brand 12–20%, other Google 3–7%, LinkedIn 0.4–0.8%); spend = clicks × CPC per campaign; platform conversions = GA4 leads × 0.9–1.3 (platforms over-claim), capped at clicks. Ad groups come from GA4 (`session_google_ads_ad_group`) or the GA4 config (LinkedIn creative). |
+| `raw_digital.email_daily` (date × campaign) | unique clicks = GA4 email sessions ÷ 0.70–0.90 (always ≥ sessions ÷ 0.9); then opens (click-to-open 10–20%), delivered (open rate 25–45%), sends (bounce 0.5–2%) and unsubscribes (0.1–0.3% of delivered). |
+
+- **Every campaign active that day gets a row**, even with no GA4 traffic, and the script checks this.
+  On 2026-11-24 that's 3 email rows and 7 paid rows.
+- **Draws are seeded from the date and campaign**, so a rerun writes the same rows and totals.
+- **Writes happen in one transaction as `pipeline_loader`:** the day is deleted and re-inserted in both
+  tables, and the row counts are checked before commit.
+- **Email sends happen every day** (drip and triggered programs), not only on a weekly send day. GA4 shows
+  email sessions every day, and each daily row must keep clicks ≤ opens ≤ delivered ≤ sends.
+- **Paid `daily_budget` in the calendar seed** is set to typical weekday spend, so pacing is about 100% on
+  weekdays and lower at weekends.
+
+One-time table setup: [`sql/raw_digital_setup.sql`](sql/raw_digital_setup.sql) (run as owner after
+`raw_ga4_setup.sql`).
