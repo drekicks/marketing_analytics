@@ -20,10 +20,20 @@ st.set_page_config(page_title="AI Marketing Analytics Assistant",
 # -------------------------------------------------------------------
 
 try:
-    from app.utils.data_loader import clear_campaign_data_cache, get_campaign_data
-    from app.services.summary_service import generate_executive_summary
+    from app.config.router import CRM_MODE, DIGITAL_MODE
+    from app.utils.data_loader import (
+        DATA_SOURCE,
+        clear_campaign_data_cache,
+        get_campaign_data,
+        get_digital_data,
+    )
+    from app.services.summary_service import (
+        generate_digital_executive_summary,
+        generate_executive_summary,
+    )
     from app.config.settings import SessionState
     from app.services.analyst_service import process_analyst_question
+    from app.ui.chainlit_support import MODE_LABELS, digital_freshness_line, examples_for
 
     campaign_data = get_campaign_data()
 except Exception as startup_error:
@@ -34,17 +44,6 @@ except Exception as startup_error:
 summary_df = campaign_data.summary
 campaign_goals_df = campaign_data.goals
 unique_campaigns_df = campaign_data.unique_campaigns
-
-# -------------------------------------------------------------------
-# PAGE HEADER
-# -------------------------------------------------------------------
-
-st.title("AI Marketing Analytics Assistant")
-
-st.write(
-    "Explore campaign performance, compare audiences, "
-    "and generate AI-assisted insights."
-)
 
 # -------------------------------------------------------------------
 # SESSION-STATE INITIALIZATION
@@ -58,6 +57,11 @@ if "analytics_session" not in st.session_state:
     # Streamlit interface follows the same campaign-context rules
     # as the CLI application.
     st.session_state.analytics_session = SessionState()
+
+if "business_mode" not in st.session_state:
+    # Which business the questions are about: the CRM campaigns or the
+    # digital lead-gen client. Set by the radio at the top of the sidebar.
+    st.session_state.business_mode = CRM_MODE
 
 if "executive_summary" not in st.session_state:
     # None means no summary has been generated for the active campaign.
@@ -73,6 +77,27 @@ if "analyst_history" not in st.session_state:
 
 
 analytics_session = st.session_state.analytics_session
+business_mode = st.session_state.business_mode
+is_digital = business_mode == DIGITAL_MODE
+
+
+def show_markdown(text: str) -> None:
+    """Render model text literally: Streamlit reads text between two "$" as LaTeX, which drops dollar amounts."""
+    st.markdown(text.replace("$", r"\$"))
+
+
+def clear_outputs() -> None:
+    """Drop the summary and conversation: they belong to the previous campaign or mode."""
+    st.session_state.executive_summary = None
+    st.session_state.messages = []
+    st.session_state.analyst_history = []
+
+
+def handle_mode_change() -> None:
+    """Switching between the CRM campaigns and the digital client starts a new analysis."""
+    clear_outputs()
+    st.session_state.analytics_session.last_route = None
+
 
 def handle_campaign_change() -> None:
     """
@@ -100,10 +125,43 @@ def handle_campaign_change() -> None:
     )
 
     # Clear content created for the previously selected campaign.
-    st.session_state.executive_summary = None
-    st.session_state.messages = []
-    st.session_state.analyst_history = []
+    clear_outputs()
 
+
+# -------------------------------------------------------------------
+# DIGITAL FRESHNESS
+#
+# "Digital data through <date> · refreshed <time> UTC" (CSV mode: the static
+# demo snapshot). Only loaded in digital mode, so a digital data problem
+# never stops the CRM view.
+# -------------------------------------------------------------------
+
+freshness_line = None
+if is_digital:
+    try:
+        freshness_line = digital_freshness_line(get_digital_data().freshness, DATA_SOURCE)
+    except Exception as error:
+        st.title("AI Marketing Analytics Assistant")
+        st.error(f"The digital data couldn't load. {user_message(error)}")
+        st.stop()
+
+# -------------------------------------------------------------------
+# PAGE HEADER
+# -------------------------------------------------------------------
+
+st.title("AI Marketing Analytics Assistant")
+
+if is_digital:
+    st.write(
+        "Explore a B2B company's digital marketing: paid search, LinkedIn, "
+        "email and website behavior, leads and pipeline."
+    )
+    st.caption(f":material/schedule: {freshness_line}")
+else:
+    st.write(
+        "Explore campaign performance, compare audiences, "
+        "and generate AI-assisted insights."
+    )
 
 # -------------------------------------------------------------------
 # CAMPAIGN OPTIONS
@@ -124,7 +182,7 @@ campaign_options['display_name'] = (
 # (the data loader checks Neon for new campaigns about once a minute).
 current_campaign_ids = campaign_options["campaign_id"].astype(str).tolist()
 known_campaign_ids = st.session_state.get("known_campaign_ids")
-if known_campaign_ids is not None:
+if known_campaign_ids is not None and not is_digital:
     for row in campaign_options.itertuples(index=False):
         if str(row.campaign_id) not in known_campaign_ids:
             st.toast(f"New campaign available: {row.display_name}")
@@ -171,81 +229,95 @@ if "campaign_selector" not in st.session_state:
 
 selected_campaign_id = analytics_session.active_campaign_id
 # -------------------------------------------------------------------
-# SIDEBAR — CAMPAIGN CONTROLS
+# SIDEBAR — BUSINESS MODE AND CAMPAIGN CONTROLS
 # -------------------------------------------------------------------
 
 with st.sidebar:
-    st.header("Campaign")
-
-    selected_display_name = st.selectbox(
-        "Select a campaign",
-        options=campaign_options["display_name"].to_list(),
-        key="campaign_selector",
-        on_change=handle_campaign_change,
+    st.radio(
+        "Business",
+        options=[CRM_MODE, DIGITAL_MODE],
+        format_func=MODE_LABELS.get,
+        key="business_mode",
+        on_change=handle_mode_change,
+        help="CRM campaigns: offer tests with test and control groups. "
+             "Digital marketing: GA4, paid media and email for a B2B demo client.",
     )
 
-    st.caption("Active Campaign")
+    if is_digital:
+        st.header("Digital marketing")
+        st.success("Digital marketing (B2B demo)")
+        st.caption(freshness_line)
+    else:
+        st.header("Campaign")
 
-    active_row = campaign_options.loc[
-        campaign_options["campaign_id"]
-        .astype(str)
-        .str.strip()
-        == str(analytics_session.active_campaign_id).strip()
-        ].iloc[0]
+        st.selectbox(
+            "Select a campaign",
+            options=campaign_options["display_name"].to_list(),
+            key="campaign_selector",
+            on_change=handle_campaign_change,
+        )
 
-    st.success(
-        f"{active_row['campaign_id']} — "
-        f"{active_row['campaign_name']}"
-    )
-    # st.success(
-    #     f"{analytics_session.active_campaign_id}"
-    # )
+        st.caption("Active campaign")
+
+        active_row = campaign_options.loc[
+            campaign_options["campaign_id"]
+            .astype(str)
+            .str.strip()
+            == str(analytics_session.active_campaign_id).strip()
+            ].iloc[0]
+
+        st.success(
+            f"{active_row['campaign_id']} — "
+            f"{active_row['campaign_name']}"
+        )
 
     st.divider()
 
     if st.button(
-            "Clear Conversation",
-            use_container_width=True,
+            "Clear conversation",
+            width="stretch",
     ):
         st.session_state.messages = []
         st.session_state.analyst_history = []
         st.rerun()
 
     if st.button(
-            "Refresh Data",
-            use_container_width=True,
-            help="Reload campaigns from the database (e.g. after the weekly campaign run).",
+            "Refresh data",
+            width="stretch",
+            help="Reload campaigns and digital data from the database "
+                 "(e.g. after the weekly campaign run or the daily digital refresh).",
     ):
+        # Clears both the CRM and the digital cache.
         clear_campaign_data_cache()
         st.rerun()
 
     st.divider()
 
-    st.subheader("Example Questions")
+    st.subheader("Example questions")
 
-    st.markdown("""
-        - Which segment performed best?
-        - Compare to CMP-2026-003
-        - What are the key takeaways?
-        - Chart revenue by segment.
-        - Which countries had the most converters?
-        - Define customer segments.
-        - Explain lapsed customers.
-        """)
+    st.markdown("\n".join(f"- {question}" for question in examples_for(business_mode)))
 
     st.divider()
 
-    st.caption("Portfolio demonstration using synthetic campaign data")
+    st.caption(
+        "Portfolio demonstration using synthetic digital marketing data"
+        if is_digital
+        else "Portfolio demonstration using synthetic campaign data"
+    )
 
 # -------------------------------------------------------------------
 # EXECUTIVE SUMMARY
 # -------------------------------------------------------------------
 
-if st.button("Generate Executive Summary"):
-    with st.spinner("Generating Executive Summary..."):
+if st.button("Generate executive summary"):
+    with st.spinner("Generating executive summary..."):
         try:
             # Same summary as typing "Generate executive summary" in the chat.
-            analysis = generate_executive_summary(selected_campaign_id)
+            analysis = (
+                generate_digital_executive_summary()
+                if is_digital
+                else generate_executive_summary(selected_campaign_id)
+            )
 
             # Save the result so it remains visible after Streamlit reruns.
             st.session_state.executive_summary = analysis
@@ -255,32 +327,31 @@ if st.button("Generate Executive Summary"):
             # unexpected errors get a friendly message (details are logged).
             st.error(f"Analyst: {user_message(error)}")
 
-st.header("Executive Summary")
+st.header("Executive summary")
 
 # Display the saved summary, or instructions when no summary exists.
 if st.session_state.executive_summary:
-    st.markdown(st.session_state.executive_summary)
+    show_markdown(st.session_state.executive_summary)
 
 # -------------------------------------------------------------------
-# ASK ANALYST — CHAT SHELL
-#
-# This currently proves that chat messages can be entered, displayed,
-# and retained. The real router and analyst workflow will be connected
-# in the next phase.
+# ASK ANALYST
 # -------------------------------------------------------------------
 
 st.divider()
-st.header("Ask Analyst")
+st.header("Ask analyst")
 
 st.write(
-    "Ask about campaign performance, segments, comparisons, "
-    "portfolio insights, or visualizations."
+    "Ask about channels, paid campaigns, email engagement, leads, pipeline, "
+    "or metric definitions."
+    if is_digital
+    else "Ask about campaign performance, segments, comparisons, "
+         "portfolio insights, or visualizations."
 )
 
 # Rebuild the visible conversation from saved session-state messages.
 for message in st.session_state.messages:
     with st.chat_message(message["role"]):
-        st.markdown(message["content"])
+        show_markdown(message["content"])
 
         # Re-display charts from earlier answers; otherwise they disappear
         # on every rerun. User messages have no chart_path key.
@@ -295,7 +366,9 @@ for message in st.session_state.messages:
                 st.code(message["sql"], language="sql")
 
 question = st.chat_input(
-    "Ask a business question about campaign performance..."
+    "Ask a business question about digital marketing..."
+    if is_digital
+    else "Ask a business question about campaign performance..."
 )
 
 if question:
@@ -308,7 +381,7 @@ if question:
     st.session_state.messages.append(user_chat_message)
 
     with st.chat_message("user"):
-        st.markdown(question)
+        show_markdown(question)
 
     valid_campaign_ids = {
         str(campaign).strip()
@@ -316,13 +389,15 @@ if question:
     }
 
     try:
-        result=process_analyst_question(
-            question=question,
-            session_state=analytics_session,
-            default_campaign_id=selected_campaign_id,
-            valid_campaign_ids=valid_campaign_ids,
-            conversation_history=st.session_state.analyst_history,
-        )
+        with st.spinner("Analysing..."):
+            result = process_analyst_question(
+                question=question,
+                session_state=analytics_session,
+                default_campaign_id=selected_campaign_id,
+                valid_campaign_ids=valid_campaign_ids,
+                conversation_history=st.session_state.analyst_history,
+                business_mode=business_mode,
+            )
 
         # Save the completed exchange in the format expected by ask_analyst().
         st.session_state.analyst_history.append(
@@ -335,7 +410,7 @@ if question:
             }
         )
 
-        assistant_message= {
+        assistant_message = {
             "role": "assistant",
             "content": result.answer,
             "chart_path": (
@@ -356,7 +431,7 @@ if question:
     st.session_state.messages.append(assistant_message)
 
     with st.chat_message("assistant"):
-        st.markdown(assistant_message["content"])
+        show_markdown(assistant_message["content"])
 
         if assistant_message["chart_path"]:
             st.image(assistant_message["chart_path"])
@@ -364,4 +439,3 @@ if question:
         if assistant_message["sql"]:
             with st.expander("SQL used"):
                 st.code(assistant_message["sql"], language="sql")
-
