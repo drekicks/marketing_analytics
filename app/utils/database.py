@@ -88,6 +88,41 @@ def get_readonly_engine() -> Engine:
 
 
 @lru_cache(maxsize=1)
+def get_pipeline_engine() -> Engine:
+    """
+    Return the engine for the digital data loaders (tools/digital/).
+
+    It connects as PIPELINE_DB_USER (role pipeline_loader), which can only
+    SELECT, INSERT and DELETE in the raw_ga4 and raw_digital schemas. Like
+    the read-only engine, there is deliberately no fallback to DB_USER.
+    """
+    username = os.getenv("PIPELINE_DB_USER")
+    password = os.getenv("PIPELINE_DB_PASSWORD")
+
+    if not username or not password:
+        raise ValueError(
+            "The digital loaders need the pipeline database user. "
+            "Set PIPELINE_DB_USER and PIPELINE_DB_PASSWORD "
+            "(role pipeline_loader, tools/digital/sql/raw_ga4_setup.sql)."
+        )
+
+    host, port, database, connect_args = _connection_settings()
+
+    return create_engine(
+        URL.create(
+            drivername="postgresql+psycopg",
+            username=username,
+            password=password,
+            host=host,
+            port=port,
+            database=database,
+        ),
+        connect_args=connect_args,
+        pool_pre_ping=True,
+    )
+
+
+@lru_cache(maxsize=1)
 def get_database_engine() -> Engine:
     """
     Return the application's shared SQLAlchemy engine.
