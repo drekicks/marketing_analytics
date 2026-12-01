@@ -105,7 +105,20 @@ Do not expand into a broad campaign review.
 
 {EVIDENCE_LAYOUT_RULES}"""
 
-DERIVED_SIGNAL_PRIORITY_INSTRUCTIONS = """When the question asks for a top or bottom segment and this is an insight-scoped request, 
+DIGITAL_RESPONSE_FORMAT = """Use the following format for every answer:
+
+1. Begin with one direct conclusion written as a complete sentence that names the metric it rests on
+   (for example pipeline per $1, CPA, lead rate or click-to-visit).
+2. Only when supporting evidence is useful, continue with "The data shows:" followed by the evidence.
+   Use a Markdown table when comparing 2 or more channels or campaigns: one row per item, the metric the
+   question asks about in the second column, rows sorted by it (best first), at most 6 metric columns,
+   plain-language headers with units, values copied exactly as supplied.
+3. Follow with two to four sentences on the trade-offs (scale versus efficiency, measurement limits such
+   as session-level credit, consent gaps or a short data history) that qualify the conclusion.
+4. Do not use bold text, italics, headings, or other markdown emphasis. Markdown tables are allowed.
+5. Do not offer additional analysis at the end of the response."""
+
+DERIVED_SIGNAL_PRIORITY_INSTRUCTIONS ="""When the question asks for a top or bottom segment and this is an insight-scoped request, 
 use only the DERIVED SEGMENT SIGNALS section for the ranking answer.
 Return exactly one segment name for the requested rank and do not provide tied alternatives unless the derived signal itself explicitly shows a tie."""
 
@@ -149,6 +162,9 @@ def _is_scope_request(question: str) -> bool:
     return is_scope_request(question)
 
 def _get_response_format_instructions(context_type: str, question: str) -> str:
+    if context_type == "digital":
+        return DIGITAL_RESPONSE_FORMAT
+
     if context_type == "insight":
         if _is_scope_request(question):
             return DERIVED_SIGNAL_RESPONSE_FORMAT
@@ -255,6 +271,13 @@ def ask_analyst(campaign_id: str,
                 segment_df,
                 campaign_goals_df,
                 None if scope_request and not route.campaign_ids else resolved_campaign_id
+            )
+
+        elif route.context_type == "digital":
+            # The digital context is built by analyst_service from get_digital_data().
+            raise ValueError(
+                "Digital questions must be routed through "
+                "process_analyst_question(business_mode='digital')."
             )
 
         elif route.context_type in {"customer", "customer_campaign"}:

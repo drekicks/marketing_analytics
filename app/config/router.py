@@ -52,7 +52,106 @@ def is_scope_request(question: str) -> bool:
     return any(term in normalized for term in SCOPE_TERMS)
 
 
-def route_question(question: str) -> RouteResult:
+# --- business modes -----------------------------------------------------------
+# The app serves two separate businesses. The mode is chosen in the UI and decides
+# which data a question is answered from; the two are never blended.
+CRM_MODE = "crm_campaigns"   # DVD-rental CRM offer tests (test/control, incrementality)
+DIGITAL_MODE = "digital"     # B2B lead-gen demo client (GA4 + email + paid, attribution)
+BUSINESS_MODES = (CRM_MODE, DIGITAL_MODE)
+
+# Words that only make sense for the digital client. In CRM mode they get a
+# "switch to Digital mode" hint instead of an answer from the wrong data.
+DIGITAL_ONLY_PATTERN = re.compile(
+    r"\b(ga4|google analytics|utm|sessions?|roas|cpc|ctr|cpa|cost per (?:click|lead|acquisition)"
+    r"|click[- ]through|impressions?|pipeline|attribution|attributed|last[- ]click|first[- ]click"
+    r"|multi[- ]touch|linear model|linkedin|paid search|paid social|organic search|landing page"
+    r"|open rate|click[- ]to[- ]open|ctor|unsubscribes?|lead gen(?:eration)?)\b"
+)
+# Not "lead"/"leads" on their own: CRM users say "which segment leads on conversion rate?".
+
+DIGITAL_MODE_HINT = (
+    "That sounds like a question about the digital marketing data (GA4 sessions, paid media, "
+    "email engagement, pipeline or attribution). Those numbers belong to the Digital marketing "
+    "(B2B demo) client, not to these CRM campaigns. Switch to Digital mode and ask again."
+)
+
+# Digital questions that ask what a term means rather than for its value go to RAG.
+# Strong words ("How is pipeline per dollar calculated?") mean a definition unless the
+# question is clearly about our own numbers ("How is our CPA calculated for LinkedIn?").
+_DIGITAL_DEFINITION_WORDS = re.compile(
+    r"\b(define|defined|definition|formula|calculated|calculate|measured|meaning|means?|stand for"
+    r"|data quality|grain|where does the data come from|data source)\b"
+)
+_DIGITAL_OWN_DATA_SIGNALS = re.compile(
+    r"\b(our|we|my|which|best|worst|top|most|least|highest|lowest|this|trend|how much|how many)\b"
+)
+# A plain "What is X?" is a definition only when nothing points at the data.
+_DIGITAL_DEFINITION_START = re.compile(r"^\s*(what is|what's|what are|what does|tell me about)\b")
+_DIGITAL_DATA_SIGNALS = re.compile(
+    r"\b(our|we|my|which|best|worst|top|most|least|highest|lowest|last|this|trend|how much"
+    r"|how many|by channel|by campaign|paid search|paid social|email campaigns?|newsletter"
+    r"|organic|linkedin|google|direct|referral|campaigns?|channels?|wasting|doing|performing"
+    r"|takeaways?|insights?|stand out|stands out|happened|recommend\w*|should we|unusual)\b"
+)
+
+_DIGITAL_ANALYSIS_TYPES = (
+    ("freshness", re.compile(
+        r"\b(data as of|how (?:fresh|recent|current)|up to date|latest data|last (?:updated|refresh)"
+        r"|freshness|when was the data)\b")),
+    ("attribution", re.compile(
+        r"\b(attribution|attributed|last[- ]click|first[- ]click|linear|multi[- ]touch|credit)\b")),
+    ("email_funnel", re.compile(
+        r"\b(email|emails|newsletter|open rate|opens|click[- ]to[- ]open|ctor|unsubscribes?"
+        r"|clickers|click[- ]to[- ]visit)\b")),
+    ("campaign", re.compile(
+        r"\b(campaigns?|wasting|waste|budget|pacing|overspend|underspend|ad groups?)\b")),
+)
+
+
+def is_digital_only_question(question: str) -> bool:
+    """True when a CRM-mode question uses terms that only the digital client has."""
+    return bool(DIGITAL_ONLY_PATTERN.search(question.lower()))
+
+
+def route_digital_question(question: str) -> RouteResult:
+    """
+    Route a question asked in Digital mode. Everything is answered from the digital marts,
+    except definitions (RAG) and the executive summary. Customer text-to-SQL is never used:
+    digital tables are not exposed to model-written SQL.
+    """
+    normalized = question.lower()
+
+    if is_executive_summary_request(question):
+        return RouteResult(context_type="executive_summary", analysis_type="digital", campaign_ids=[])
+
+    strong_definition = bool(_DIGITAL_DEFINITION_WORDS.search(normalized)) and not (
+        _DIGITAL_OWN_DATA_SIGNALS.search(normalized)
+    )
+    plain_definition = bool(_DIGITAL_DEFINITION_START.search(normalized)) and not (
+        _DIGITAL_DATA_SIGNALS.search(normalized)
+    )
+    if strong_definition or plain_definition:
+        return RouteResult(context_type="knowledge", analysis_type="summary", campaign_ids=[])
+
+    for analysis_type, pattern in _DIGITAL_ANALYSIS_TYPES:
+        if pattern.search(normalized):
+            return RouteResult(context_type="digital", analysis_type=analysis_type, campaign_ids=[])
+
+    return RouteResult(context_type="digital", analysis_type="channel", campaign_ids=[])
+
+
+def route_question(question: str, business_mode: str = CRM_MODE) -> RouteResult:
+    """Route one question. business_mode is CRM_MODE (default) or DIGITAL_MODE."""
+    if business_mode not in BUSINESS_MODES:
+        raise ValueError(f"Unknown business mode {business_mode!r}. Use one of {BUSINESS_MODES}.")
+    if business_mode == DIGITAL_MODE:
+        return route_digital_question(question)
+    if is_digital_only_question(question) and not is_executive_summary_request(question):
+        return RouteResult(context_type="mode_hint", analysis_type="switch_to_digital", campaign_ids=[])
+    return _route_crm_question(question)
+
+
+def _route_crm_question(question: str) -> RouteResult:
     normalized = question.lower()
     campaign_ids = extract_campaign_ids(question)
 

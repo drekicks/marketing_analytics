@@ -139,3 +139,97 @@ def test_metric_value_questions_use_campaign_data(question, context_type):
 )
 def test_definition_questions_still_use_the_documentation(question):
     assert route_question(question).context_type == "knowledge"
+
+
+# --- digital mode (business_mode="digital") ------------------------------------------
+
+from app.config.router import CRM_MODE, DIGITAL_MODE, DIGITAL_MODE_HINT  # noqa: E402
+
+
+@pytest.mark.parametrize(
+    ("question", "analysis_type"),
+    [
+        ("Which channel drove the most pipeline per dollar?", "channel"),
+        ("How did paid search do?", "channel"),
+        ("Where should we put more budget, Google or LinkedIn?", "campaign"),
+        ("Which campaign is wasting spend?", "campaign"),
+        ("Which campaigns are over budget?", "campaign"),
+        ("What is our CPA?", "channel"),
+        ("What's the CPA for paid search?", "channel"),
+        ("Did email clickers convert on site?", "email_funnel"),
+        ("How is the newsletter's open rate?", "email_funnel"),
+        ("What is our email click-to-visit rate?", "email_funnel"),
+        ("How does LinkedIn look under last-click vs. linear?", "attribution"),
+        ("Which channel gets the most credit for leads?", "attribution"),
+        ("How fresh is the data?", "freshness"),
+        ("What are the key takeaways?", "channel"),
+        ("Which customers converted?", "channel"),  # never customer SQL in digital mode
+        ("Compare CMP-2026-003 and CMP-2026-004", "channel"),
+    ],
+)
+def test_digital_mode_answers_from_the_digital_marts(question, analysis_type):
+    route = route_question(question, DIGITAL_MODE)
+
+    assert (route.context_type, route.analysis_type) == ("digital", analysis_type)
+
+
+@pytest.mark.parametrize(
+    "question",
+    [
+        "What is CPA?",
+        "What is pipeline?",
+        "What is pipeline per dollar?",
+        "What does click-to-visit mean?",
+        "How is pipeline per dollar calculated?",
+        "Define open rate",
+        "Where does the data come from?",
+    ],
+)
+def test_digital_definitions_use_the_documentation(question):
+    assert route_question(question, DIGITAL_MODE).context_type == "knowledge"
+
+
+def test_digital_executive_summary_has_its_own_route():
+    route = route_question("Generate executive summary", DIGITAL_MODE)
+
+    assert (route.context_type, route.analysis_type) == ("executive_summary", "digital")
+
+
+@pytest.mark.parametrize(
+    "question",
+    [
+        "Which channel drove the most pipeline per dollar?",
+        "What is our ROAS?",
+        "How many GA4 sessions did we get?",
+        "What is the CPC on paid search?",
+        "How does LinkedIn look under last-click attribution?",
+        "What's the open rate of the newsletter?",
+        "Cost per lead for Google?",
+    ],
+)
+def test_crm_mode_hints_to_switch_for_digital_only_terms(question):
+    route = route_question(question, CRM_MODE)
+
+    assert (route.context_type, route.analysis_type) == ("mode_hint", "switch_to_digital")
+    assert "Digital mode" in DIGITAL_MODE_HINT
+
+
+@pytest.mark.parametrize(
+    "question",
+    [
+        "Which segment leads on conversion rate?",   # "leads" as a verb is not a digital term
+        "Which segment performed best?",
+        "How much did we spend on the campaign?",
+        "Generate executive summary",
+    ],
+)
+def test_crm_mode_keeps_crm_questions(question):
+    assert route_question(question, CRM_MODE).context_type != "mode_hint"
+
+
+def test_crm_is_the_default_mode_and_unknown_modes_fail():
+    assert route_question("Which segment performed best?") == route_question(
+        "Which segment performed best?", CRM_MODE
+    )
+    with pytest.raises(ValueError, match="Unknown business mode"):
+        route_question("Which segment performed best?", "digitl")

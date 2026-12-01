@@ -1,10 +1,18 @@
 import re
 from dataclasses import dataclass, replace
 from pathlib import Path
-from app.config.router import RouteResult, is_scope_request, route_question
+from app.config.router import (
+    CRM_MODE,
+    DIGITAL_MODE,
+    DIGITAL_MODE_HINT,
+    RouteResult,
+    is_scope_request,
+    route_question,
+)
 from app.config.settings import SessionState
 from app.ai.context_builder import build_campaign_comparison_context,build_insight_context
-from app.utils.data_loader import DATA_SOURCE, get_campaign_data
+from app.ai.digital_context_builder import build_digital_context
+from app.utils.data_loader import DATA_SOURCE, get_campaign_data, get_digital_data
 from app.ai.analyst_chat import ask_analyst
 from app.ai.prompt_loader import load_prompt
 from app.ai.session_state_manager import resolve_campaign_id,resolve_comparison_campaign_ids
@@ -12,7 +20,8 @@ from app.visualization.chart_builder import build_visualization_context
 from app.visualization.chart_dispatcher import create_visualization
 from app.config.paths import OUTPUT_DIR
 from app.ai.campaign_id_validation import validate_campaign_ids
-from app.services.summary_service import generate_executive_summary
+from app.services.rag_service import answer_with_rag
+from app.services.summary_service import generate_digital_executive_summary, generate_executive_summary
 from app.services.customer_sql_service import (
     build_customer_query_context,
     run_customer_query,
@@ -38,19 +47,31 @@ def process_analyst_question(
         default_campaign_id: str,
         valid_campaign_ids: list[str],
         conversation_history: list[dict],
+        business_mode: str = CRM_MODE,
 ) -> AnalystResult:
     """
     Process one Ask Analyst question without depending on a specific UI.
 
     The CLI and Streamlit interfaces can both call this function and
     decide independently how to display the returned result.
+
+    business_mode picks the business the question is about: CRM_MODE (the CRM
+    offer-test campaigns, the default) or DIGITAL_MODE (the B2B lead-gen client).
     """
+
+    # Determine the analytical route for the current question.
+    route = route_question(question, business_mode)
+
+    if business_mode == DIGITAL_MODE:
+        return _answer_digital_question(question, route, conversation_history)
+
+    if route.context_type == "mode_hint":
+        # A digital-only question asked in CRM mode: say where to ask it instead of
+        # answering from the wrong data. No model call.
+        return AnalystResult(answer=DIGITAL_MODE_HINT, campaign_id=default_campaign_id)
 
     data = get_campaign_data()
     summary_df, segment_df, campaign_goals_df = data.summary, data.segment, data.goals
-
-    # Determine the analytical route for the current question.
-    route = route_question(question)
 
     # Keep short follow-ups on the customer route ("What about Canada?"),
     # which the keyword router would otherwise send to a campaign summary.
@@ -261,3 +282,32 @@ def _answer_customer_question(
         campaign_id=resolved_campaign_id,
         sql=query_result.display_sql or query_result.sql,
     )
+
+
+def _answer_digital_question(
+        question: str,
+        route: RouteResult,
+        conversation_history: list[dict],
+) -> AnalystResult:
+    """
+    Answer a Digital-mode question from the digital marts (never from CRM data).
+
+    Definitions go to RAG and "executive summary" to the digital summary. Everything
+    else gets the prepared digital context. Model-written SQL is never used here:
+    the digital tables are not exposed to customer text-to-SQL.
+    """
+    if route.context_type == "knowledge":
+        return AnalystResult(answer=answer_with_rag(question))
+
+    if route.context_type == "executive_summary":
+        return AnalystResult(answer=generate_digital_executive_summary())
+
+    answer = ask_analyst(
+        campaign_id="",
+        question=question,
+        prompt_template=load_prompt("digital_analyst_guidelines"),
+        conversation_history=conversation_history,
+        context=build_digital_context(get_digital_data(), route.analysis_type),
+        route=route,
+    )
+    return AnalystResult(answer=answer)
