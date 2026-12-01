@@ -370,12 +370,13 @@ Effort: S ≤ ½ day, M = 1–2 days, L = 3–4 days. Each story is one issue wi
    - whether returning visitors give enough multi-session paths for multi-touch to differ from last-click
 2. **Resolved: lead value varies.** It uses generator config if supported, otherwise the `lead_value_tiers` seed by team_size (§1a). Remaining risk: the generator may not emit `team_size` for enough converting visitors. The spike checks coverage, and if it is under ~30%, the lead_source tiers are used instead.
 3. **Resolved: the campaign-level email funnel is enough for v1.**
-4. **Checked 2026-11-30: logical replication.** The Neon project `ai_analytics_app` has publication `fivetran_pub` with `FOR ALL TABLES` (insert/update/delete), so **every new table is published automatically**. Postgres then rejects UPDATE/DELETE on any table without a replica identity. Required:
-   - **Raw tables** (`raw_ga4.events`, `raw_digital.*`, `ops.pipeline_runs`): a primary key (planned). That covers the idempotent delete+insert and the 45-day retention delete.
-   - **dbt incremental models with delete+insert** (`int_ga4__sessions`, and any later incremental model): reuse the existing pattern in `models/marts/customer_analytic_layer.sql`, a `pre_hook`/`post_hook` that runs `alter table {{ this }} replica identity full` on Postgres. Put it in a small macro so each model doesn't copy it.
-   - **Table and view materializations** need nothing.
-   - **Fivetran is no longer used (confirmed 2026-11-30).** Dropping `fivetran_pub` would remove this constraint for the whole repo, including the weekly generator's insert-only workaround. It is **not dropped yet**. That needs your explicit go-ahead, and first a check that no replication slot still uses it (`select slot_name, active from pg_replication_slots`).
-   - **Keep the primary keys and hooks either way.** They cost nothing, and they keep the models safe on any Postgres that has a publication.
+4. **Resolved 2026-12-01: logical replication.**
+   - **What was found:** the Neon project `ai_analytics_app` had an unused Fivetran publication `fivetran_pub` covering all tables, which made Postgres reject UPDATE/DELETE on tables without a replica identity. An inactive `fivetran_slot` was also holding about 542 MB of change log.
+   - **What was done:** Fivetran is no longer used, so both were dropped with your go-ahead. No publications or Fivetran slots remain; Neon's own `wal_*` slots were left alone. Deletes and updates now work on any table.
+   - **Still planned, as good practice:**
+     - Raw tables (`raw_ga4.events`, `raw_digital.*`, `ops.pipeline_runs`) get primary keys.
+     - dbt incremental models can keep the `replica identity full` hooks used in `models/marts/customer_analytic_layer.sql`. They are harmless, and they keep the models safe if a publication is ever added again.
+   - **The weekly generator's insert-only workaround** in `campaign_generation.py` is no longer required. Leave it as is unless that code is touched for another reason.
 5. **dbt mart tables are rebuilt before their own tests run.** The design puts data checks upstream; full write-audit-publish is a stretch.
 6. **Resolved: billing is enabled, so this is the free tier, not the sandbox.** There is no forced 60-day expiry. The dataset uses a 90-day default table expiration to keep storage small; Neon holds history and regeneration is deterministic. A $5 budget alert warns about any unexpected spend. Budgets alert but don't cap spending.
 7. **Neon free storage (0.5 GB):** retention plus volume tuning should hold. If you'd rather keep all raw events, budget for a paid Neon tier.
