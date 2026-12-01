@@ -2,6 +2,8 @@
 Framework-free helpers for the Chainlit app (chainlit_app.py).
 
 Kept separate from Chainlit so they can be unit-tested without its runtime.
+The business-mode helpers (labels, examples, freshness line) are shared with
+streamlit_app.py so both UIs say the same thing.
 """
 
 from dataclasses import dataclass
@@ -11,9 +13,10 @@ import pandas as pd
 import sqlglot
 from sqlglot.errors import ParseError
 
+from app.config.router import CRM_MODE, DIGITAL_MODE
 from app.services.analyst_service import AnalystResult
 
-# Same examples as the Streamlit sidebar.
+# CRM-mode examples, shown in the Chainlit welcome and the Streamlit sidebar.
 EXAMPLE_QUESTIONS = (
     "Which segment performed best?",
     "Compare to CMP-2026-003",
@@ -23,6 +26,51 @@ EXAMPLE_QUESTIONS = (
     "Define customer segments",
     "Explain lapsed customers",
 )
+
+# Digital-mode examples (plan section 5). Attribution and trend questions are answered
+# honestly ("not available yet" / "needs more days") until #33 and #36-#38 add that data.
+DIGITAL_EXAMPLE_QUESTIONS = (
+    "Which channel drove the most pipeline per dollar?",
+    "Did email clickers convert on site?",
+    "How does LinkedIn look under last-click vs. linear?",
+    "What's our CPA trend for paid search over the last 4 weeks?",
+    "Which campaign is wasting spend?",
+)
+
+# How each business mode is named in both UIs.
+MODE_LABELS = {
+    CRM_MODE: "CRM campaigns",
+    DIGITAL_MODE: "Digital marketing (B2B demo)",
+}
+DIGITAL_LABEL = MODE_LABELS[DIGITAL_MODE]
+
+# Chat-profile name of the digital client in the Chainlit header menu. Campaign
+# profiles are named by campaign ID (CMP-...), so this can never collide.
+DIGITAL_PROFILE_NAME = "digital-b2b-demo"
+DIGITAL_PROFILE_DESCRIPTION = (
+    "B2B lead generation: GA4 website data, paid search, LinkedIn and email. "
+    "Synthetic demo data."
+)
+
+
+def examples_for(business_mode: str) -> tuple[str, ...]:
+    return DIGITAL_EXAMPLE_QUESTIONS if business_mode == DIGITAL_MODE else EXAMPLE_QUESTIONS
+
+
+def digital_freshness_line(freshness: pd.DataFrame, data_source: str) -> str:
+    """
+    "Digital data through 2026-11-24 · refreshed 2026-12-01 18:50 UTC" from digital_data_freshness.
+
+    In CSV mode the data is a static snapshot, so the line says so instead of a refresh time.
+    "Through" is the latest day every source (GA4, email, paid) has.
+    """
+    if freshness is None or freshness.empty:
+        return "Digital data freshness unknown"
+    through = min(freshness["last_data_date"])
+    if data_source == "csv":
+        return f"Demo snapshot (static) · digital data through {through}"
+    refreshed = max(freshness["marts_built_at"])
+    return f"Digital data through {through} · refreshed {refreshed:%Y-%m-%d %H:%M} UTC"
 
 # Name of the side panel holding the SQL; Chainlit links to a side element
 # when its name appears in the message text.
@@ -107,6 +155,41 @@ def welcome_text(label: str) -> str:
         "Change the campaign with the campaign menu at the top left. "
         "The Generate Executive Summary button is in the message box."
     )
+
+
+def digital_profile() -> CampaignProfile:
+    """The digital client's entry in the header menu (listed first, not the default)."""
+    return CampaignProfile(
+        campaign_id=DIGITAL_PROFILE_NAME,
+        label=DIGITAL_LABEL,
+        description=DIGITAL_PROFILE_DESCRIPTION,
+    )
+
+
+def menu_profiles(unique_campaigns: pd.DataFrame) -> list[CampaignProfile]:
+    """Header menu: the digital client first, then one entry per CRM campaign (the first is the default)."""
+    return [digital_profile(), *campaign_profiles(unique_campaigns)]
+
+
+def mode_for_profile(profile_name: str | None) -> str:
+    return DIGITAL_MODE if profile_name == DIGITAL_PROFILE_NAME else CRM_MODE
+
+
+def digital_welcome_text(freshness_line: str) -> str:
+    return (
+        f"## {ASSISTANT_NAME}\n\n"
+        f"**Business:** {DIGITAL_LABEL}\n\n"
+        f"_{freshness_line}_\n\n"
+        "Ask about channels, paid campaigns, email engagement, leads and pipeline, "
+        "or pick one of the examples below. All figures are synthetic demo data. "
+        "Switch back to a CRM campaign with the menu at the top left. "
+        "The Generate Executive Summary button is in the message box."
+    )
+
+
+def digital_answer_label(freshness_line: str) -> str:
+    """Small line at the top of each digital answer: the business and how fresh the data is."""
+    return f"_{DIGITAL_LABEL} · {freshness_line}_"
 
 
 def answer_label(labels: list[str], all_campaigns: bool = False) -> str:
