@@ -1,0 +1,5 @@
+tier_order,deal_size_tier,team_size_band,min_value,max_value,expected_value
+1,Small,1-10,1,100,80
+2,Mid-market,11-50,100,250,150
+3,Large,51-200,250,600,400
+4,Enterprise,200+,600,100000,900

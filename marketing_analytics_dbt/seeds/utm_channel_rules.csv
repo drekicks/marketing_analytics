@@ -1,0 +1,15 @@
+rule_order,utm_source,utm_medium,normalized_source,channel_group
+10,google,cpc,google,Paid Search
+11,bing,cpc,bing,Paid Search
+19,*,cpc,,Paid Search
+20,linkedin,paid_social,linkedin,Paid Social
+21,linkedin.com,paid_social,linkedin,Paid Social
+29,*,paid_social,,Paid Social
+30,*,email,,Email
+40,*,organic,,Organic Search
+50,linkedin.com,social,linkedin,Organic Social
+59,*,social,,Organic Social
+60,*,referral,,Referral
+70,(direct),(none),(direct),Direct
+71,*,(none),,Direct
+99,*,*,,Unassigned

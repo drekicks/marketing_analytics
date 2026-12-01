@@ -41,3 +41,26 @@ models:
     # Config indicated by + and applies to all files under models/example/
 #    example:
 #      +materialized: view
+
+# Digital lead-gen seeds (business rules as data). Explicit types keep them portable.
+seeds:
+  marketing_analytics_dbt:
+    +schema: digital
+    digital_campaign_calendar:
+      +column_types:
+        start_date: date
+        end_date: date
+        daily_budget: numeric
+    ga4_event_map:
+      +column_types:
+        funnel_step: integer
+        is_conversion: boolean
+    utm_channel_rules:
+      +column_types:
+        rule_order: integer
+    lead_value_tiers:
+      +column_types:
+        tier_order: integer
+        min_value: numeric
+        max_value: numeric
+        expected_value: numeric
