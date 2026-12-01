@@ -1,0 +1,41 @@
+version: 2
+
+models:
+  - name: int_ga4__sessions
+    description: >
+      One row per consented GA4 session: landing page, cleaned source/medium/campaign, channel group
+      (utm_channel_rules), engagement, funnel counts, leads and lead value. Incremental with a
+      ga4_lookback_days reprocessing window.
+    columns:
+      - name: session_key
+        data_tests:
+          - unique
+          - not_null
+      - name: session_date
+        data_tests:
+          - not_null
+      - name: channel_group
+        data_tests:
+          - not_null
+      - name: campaign_key
+        description: lower(trim(utm_campaign)); null for traffic without a campaign (organic, direct, referral).
+        data_tests:
+          - relationships:
+              arguments:
+                to: ref('digital_campaign_calendar')
+                field: campaign_key
+              config:
+                where: "channel_group in ('Paid Search', 'Paid Social', 'Email')"
+                severity: warn   # a paid/email session whose campaign is not in the calendar
+      - name: lead_value_source
+        data_tests:
+          - accepted_values:
+              arguments:
+                values: ['generator', 'tier_default', 'mixed']
+    data_tests:
+      - dbt_utils.expression_is_true:
+          arguments:
+            expression: "page_views >= 0 and form_starts >= 0 and form_submits >= 0 and leads >= 0 and lead_value >= 0"
+      - dbt_utils.expression_is_true:
+          arguments:
+            expression: "(leads = 0 and lead_value = 0) or (leads > 0 and lead_value > 0)"

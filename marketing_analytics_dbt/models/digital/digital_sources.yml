@@ -1,0 +1,30 @@
+version: 2
+
+# Raw digital sources. GA4 comes from Neon (raw_ga4, loaded by tools/digital/extract_ga4.py) by default;
+# var ga4_source=bigquery_export points it at a GA4 export's events_* tables instead (#39).
+# Email and paid are loaded by tools/synthetic_data_creation/digital_generation.py.
+
+sources:
+  - name: raw_ga4
+    database: "{{ var('ga4_project') if var('ga4_source') == 'bigquery_export' else target.database }}"
+    schema: "{{ var('ga4_dataset') if var('ga4_source') == 'bigquery_export' else 'raw_ga4' }}"
+    loaded_at_field: _loaded_at
+    freshness:
+      warn_after: {count: 26, period: hour}
+      error_after: {count: 50, period: hour}
+    tables:
+      - name: events
+        identifier: "{{ 'events_*' if var('ga4_source') == 'bigquery_export' else 'events' }}"
+        description: One row per GA4 export event; event_params kept as JSON (array of key/value records).
+
+  - name: raw_digital
+    schema: raw_digital
+    loaded_at_field: _loaded_at
+    freshness:
+      warn_after: {count: 26, period: hour}
+      error_after: {count: 50, period: hour}
+    tables:
+      - name: email_daily
+        description: ESP daily campaign report, one row per report_date and utm_campaign.
+      - name: paid_daily
+        description: Ads platform daily export, one row per report_date, platform, campaign and ad group.

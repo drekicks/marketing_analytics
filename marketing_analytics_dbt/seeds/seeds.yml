@@ -101,6 +101,10 @@ seeds:
         data_tests:
           - unique
           - not_null
+      - name: is_default
+        description: The tier whose expected_value prices a lead that arrives without a value (exactly one).
+        data_tests:
+          - not_null
     data_tests:
       - dbt_utils.expression_is_true:
           arguments:

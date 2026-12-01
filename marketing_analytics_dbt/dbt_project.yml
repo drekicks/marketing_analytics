@@ -42,6 +42,30 @@ models:
 #    example:
 #      +materialized: view
 
+    # Digital lead-gen demo client (GA4 + email + paid). Build with: dbt build --select +digital
+    digital:
+      staging:
+        +schema: staging
+        +materialized: view
+      intermediate:
+        +schema: intermediate
+      marts:
+        +schema: analytics
+        +materialized: table
+
+vars:
+  # Where GA4 events come from: neon_raw (raw_ga4.events, loaded by tools/digital/extract_ga4.py)
+  # or bigquery_export (the client's own events_* tables; #39).
+  ga4_source: neon_raw
+  ga4_project: clarimotive-ga4-demo
+  ga4_dataset: ga4_synth
+  # Days of GA4 history the incremental session model reprocesses on each run (late/revised days).
+  ga4_lookback_days: 3
+  # Window for multi-touch attribution (#36, #37).
+  attribution_lookback_days: 30
+  # First day of digital data; nothing earlier is modelled.
+  ga4_start_date: '2026-11-01'
+
 # Digital lead-gen seeds (business rules as data). Explicit types keep them portable.
 seeds:
   marketing_analytics_dbt:
@@ -64,3 +88,4 @@ seeds:
         min_value: numeric
         max_value: numeric
         expected_value: numeric
+        is_default: boolean

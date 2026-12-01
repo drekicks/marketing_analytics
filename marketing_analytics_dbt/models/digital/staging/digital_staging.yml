@@ -1,0 +1,90 @@
+version: 2
+
+# Data checks sit here and on int_ga4__sessions (plan 3d): if one fails, dbt build skips the
+# downstream marts, so the app keeps the last good data.
+
+models:
+  - name: stg_ga4__events
+    description: One row per GA4 event with params flattened and session_key built.
+    columns:
+      - name: event_row_id
+        data_tests:
+          - unique
+          - not_null
+      - name: event_name
+        data_tests:
+          - not_null
+          - relationships:
+              arguments:
+                to: ref('ga4_event_map')
+                field: event_name
+              config:
+                severity: warn   # new events surface without failing the build
+      - name: session_key
+        description: user_pseudo_id-ga_session_id; null for consent-denied events.
+    data_tests:
+      - dbt_utils.expression_is_true:
+          arguments:
+            expression: "event_value is null or event_value > 0"
+
+  - name: stg_email__daily_campaign
+    description: ESP daily campaign report.
+    columns:
+      - name: campaign_key
+        data_tests:
+          - not_null
+          - relationships:
+              arguments:
+                to: ref('digital_campaign_calendar')
+                field: campaign_key
+    data_tests:
+      - dbt_utils.unique_combination_of_columns:
+          arguments:
+            combination_of_columns: ['report_date', 'campaign_key']
+      - dbt_utils.expression_is_true:
+          arguments:
+            expression: "sends >= 0 and delivered >= 0 and bounces >= 0 and unique_opens >= 0 and unique_clicks >= 0 and unsubscribes >= 0"
+      - dbt_utils.expression_is_true:
+          arguments:
+            expression: "delivered <= sends"
+      - dbt_utils.expression_is_true:
+          arguments:
+            expression: "bounces = sends - delivered"
+      - dbt_utils.expression_is_true:
+          arguments:
+            expression: "unique_opens <= delivered"
+      - dbt_utils.expression_is_true:
+          arguments:
+            expression: "unique_clicks <= unique_opens"
+      - dbt_utils.expression_is_true:
+          arguments:
+            expression: "unsubscribes <= delivered"
+
+  - name: stg_paid__daily_campaign
+    description: Ads platform daily export.
+    columns:
+      - name: campaign_key
+        data_tests:
+          - not_null
+          - relationships:
+              arguments:
+                to: ref('digital_campaign_calendar')
+                field: campaign_key
+    data_tests:
+      - dbt_utils.unique_combination_of_columns:
+          arguments:
+            combination_of_columns: ['report_date', 'platform', 'campaign_key', 'ad_group_name']
+      - dbt_utils.expression_is_true:
+          arguments:
+            expression: "impressions >= 0 and clicks >= 0 and platform_conversions >= 0 and spend >= 0"
+      - dbt_utils.expression_is_true:
+          arguments:
+            expression: "clicks <= impressions"
+      - dbt_utils.expression_is_true:
+          arguments:
+            expression: "platform_conversions <= clicks"
+      - dbt_utils.expression_is_true:
+          arguments:
+            expression: "clicks = 0 or spend / clicks between 0.20 and 50"
+          config:
+            severity: warn   # CPC outside $0.20-$50 is suspicious, not impossible

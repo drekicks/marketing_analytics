@@ -1,0 +1,44 @@
+version: 2
+
+# Mart tests are grain and cross-source checks; row-level data checks run upstream (plan 3d).
+
+models:
+  - name: dim_digital_campaign
+    description: One row per digital campaign (calendar seed) with its channel group.
+    columns:
+      - name: campaign_key
+        data_tests:
+          - unique
+          - not_null
+      - name: channel_group
+        data_tests:
+          - not_null
+
+  - name: fct_channel_daily
+    description: >
+      Date x channel group x campaign. Paid spend/impressions/clicks/conversions, email
+      sends/delivered/opens/clicks/unsubscribes, GA4 sessions/engaged sessions/form steps, and leads
+      and pipeline credited to the lead's own session. campaign_key '(not set)' = no campaign.
+    data_tests:
+      - dbt_utils.unique_combination_of_columns:
+          arguments:
+            combination_of_columns: ['date_day', 'channel_group', 'campaign_key']
+      - dbt_utils.expression_is_true:
+          arguments:
+            # GA4 only sees consented sessions, so paid sessions can't exceed platform clicks.
+            expression: "channel_group not in ('Paid Search', 'Paid Social') or campaign_key = '(not set)' or sessions <= platform_clicks * 1.05"
+      - dbt_utils.expression_is_true:
+          arguments:
+            expression: "channel_group <> 'Email' or email_unique_clicks = 0 or sessions between 0.5 * email_unique_clicks and 1.05 * email_unique_clicks"
+          config:
+            severity: warn   # click-to-visit outside 50-105% is suspicious, not impossible
+    columns:
+      - name: date_day
+        data_tests:
+          - not_null
+      - name: channel_group
+        data_tests:
+          - not_null
+      - name: campaign_key
+        data_tests:
+          - not_null
