@@ -48,3 +48,57 @@ installed, generates a day and compares its distinct campaigns with the seed.
 | Visitors with 2+ sessions | 16.5% within one day; **47.5% of visitors and 78% of lead visitors** over 30 days. Multi-touch will differ from last-click. |
 | Consent | About 16% of rows are consent-denied with no `user_pseudo_id`; **14% of leads** (165 of 1,165) have no `user_pseudo_id`, so they cannot be attributed beyond their own session (#36). |
 | Python | `requires-python >= 3.10`; works on 3.14. Upstream tests with 3.12. |
+
+## GA4 extract: BigQuery → Neon `raw_ga4.events` (issue #26)
+
+```bash
+python -m tools.digital.extract_ga4 --date 2026-11-24 --project clarimotive-ga4-demo [--dataset ga4_synth] [--dry-run]
+```
+
+- **Reads** one `events_YYYYMMDD` table (about 5 MB scanned). `event_params` stays a JSON string
+  (`TO_JSON_STRING`), and struct fields such as traffic source, device and geo are flattened. There is no UNNEST;
+  dbt staging flattens the params.
+- **Writes** as role `pipeline_loader` (`PIPELINE_DB_USER` / `PIPELINE_DB_PASSWORD`). Delete, `COPY` and
+  count all run in **one transaction**. If the Neon count for the day differs from BigQuery's `count(*)`,
+  the transaction rolls back, nothing changes, and the script exits 1. A rerun replaces the day, so the
+  row count stays the same.
+- **Exit codes:** 0 loaded (or dry run), 1 failure, 3 the day's table isn't in BigQuery yet. The daily
+  workflow (#33) treats 3 as "waiting".
+- **Columns:** see [`sql/raw_ga4_setup.sql`](sql/raw_ga4_setup.sql). `session_*` come from
+  `session_traffic_source_last_click.cross_channel_campaign` (the #24 finding); `collected_*` is the
+  landing-hit UTM; `first_user_*` is the user's first touch.
+
+### One-time Neon setup
+
+Run [`sql/raw_ga4_setup.sql`](sql/raw_ga4_setup.sql) as the owner. It is safe to re-run. It creates `raw_ga4`
+and `raw_digital`, `raw_ga4.events` (primary key `event_row_id`, index on `event_date`) and the role
+`pipeline_loader`, with no password. Then set its password and put it in `.env` (and, for Actions, in
+repository secrets).
+
+| `pipeline_loader` can | It cannot |
+|---|---|
+| SELECT, INSERT and DELETE in `raw_ga4` and `raw_digital` (including future tables, through default privileges) | UPDATE, TRUNCATE, create tables, or read any other schema (marts, `public`) |
+
+The statement timeout is 60s. Checked on 2026-12-01: Neon has no logical-replication publications, so
+deletes work. The primary key keeps the table safe if a publication is ever added.
+
+## GA4 extract (BigQuery → Neon `raw_ga4.events`)
+
+```bash
+python -m tools.digital.extract_ga4 --date 2026-11-24 --project clarimotive-ga4-demo [--dry-run]
+```
+
+- Reads `events_YYYYMMDD` once (about 5 MB billed at the 10 MB minimum): struct fields flattened, `event_params`
+  kept as JSON (`to_json_string`), **no UNNEST**. The session campaign comes from
+  `session_traffic_source_last_click.cross_channel_campaign`.
+- In one Neon transaction as `pipeline_loader`: delete the day, `COPY` the rows, count them. If the count differs
+  from BigQuery's `count(*)` the transaction rolls back and the script exits 1. Reruns replace the day.
+- Exit codes: `0` loaded, `1` failure or count mismatch, `3` the day's table does not exist yet.
+- One-time setup as the owner: [`sql/raw_ga4_setup.sql`](sql/raw_ga4_setup.sql) creates `raw_ga4` / `raw_digital`,
+  the table (surrogate primary key `event_row_id`, index on `event_date`) and the `pipeline_loader` role with
+  SELECT/INSERT/DELETE only (default privileges cover tables added later in both schemas). Set its password
+  separately; the app's `.env` holds it as `PIPELINE_DB_USER` / `PIPELINE_DB_PASSWORD`.
+- Checked 2026-12-01 before creating the tables: Neon has no publications and only its own physical
+  replication slots, so DELETE works; the primary key is kept anyway.
+- Verified 2026-12-01: 2026-11-24 loaded 6,943 rows (counts match); a rerun left 6,943; a missing day exited 3.
+  As `pipeline_loader`, UPDATE, TRUNCATE, CREATE TABLE and reading the marts or `public` are all refused.

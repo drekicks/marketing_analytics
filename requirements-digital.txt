@@ -4,3 +4,7 @@
 # and installed as a tool, never vendored; only our edited YAML lives in the repo
 # (tools/digital/ga4_config/).
 ga4synth[bigquery] @ git+https://github.com/superformlabs/GA4-BigQuery-export-data-generator.git@a70b5535f9b304ba4b84c1942fdd16a37e2c14a3
+# BigQuery client for tools/digital/extract_ga4.py (also pulled in by ga4synth[bigquery]).
+google-cloud-bigquery>=3.0
+# BigQuery client for tools/digital/extract_ga4.py (also pulled in by ga4synth[bigquery]).
+google-cloud-bigquery>=3.0
