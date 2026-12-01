@@ -1,0 +1,6 @@
+# Digital pipeline tools (issue #24). Install on top of requirements-dev.txt:
+#   pip install -r requirements-digital.txt
+# ga4synth has no PyPI release or tags, so it is pinned to a commit. It is GPL-3.0
+# and installed as a tool, never vendored; only our edited YAML lives in the repo
+# (tools/digital/ga4_config/).
+ga4synth[bigquery] @ git+https://github.com/superformlabs/GA4-BigQuery-export-data-generator.git@a70b5535f9b304ba4b84c1942fdd16a37e2c14a3
