@@ -129,3 +129,31 @@ that day's GA4 sessions and leads per campaign, then works backwards so the thre
 
 One-time table setup: [`sql/raw_digital_setup.sql`](sql/raw_digital_setup.sql) (run as owner after
 `raw_ga4_setup.sql`).
+
+## dbt models (issue #28)
+
+```bash
+cd marketing_analytics_dbt && dbt build --target neon --select +digital
+```
+
+| Layer | Model | Grain |
+|---|---|---|
+| staging (view, `*_staging`) | `stg_ga4__events` | 1 event. Params flattened with the `ga4_param()` macro (the only warehouse-specific SQL; postgres + bigquery). `session_key` = user_pseudo_id-ga_session_id. |
+| | `stg_email__daily_campaign`, `stg_paid__daily_campaign` | date × campaign (× platform × ad group) |
+| intermediate (incremental, `*_intermediate`) | `int_ga4__sessions` | 1 consented session: landing page, channel group from `utm_channel_rules`, engagement, form steps, leads and lead value |
+| marts (table, `*_analytics`) | `dim_digital_campaign` | campaign |
+| | `fct_channel_daily` | date × channel group × campaign (`(not set)` = no campaign) |
+
+- **Source, medium and campaign come as one set**, from `session_traffic_source_last_click.cross_channel_campaign`.
+  The landing-hit `collected_*` set is used only when the session fields are missing. Mixing the two
+  produced "Organic Search / demo-retargeting" rows, so the warn test
+  `assert_ga4_session_channel_matches_campaign` now guards against it.
+- **`int_ga4__sessions` reprocesses the last `ga4_lookback_days` (3) each run.** A session that started the
+  day before the window is rebuilt from all its events, so it is never replaced by a partial copy.
+- **Leads and pipeline in `fct_channel_daily` are credited to the lead's own session.** Last-click and
+  linear attribution come in #36 and #37.
+- **Data checks run on staging and the session model**, so a failure skips the marts. Mart tests cover
+  grain, spend reconciliation with raw, budget counted once, and paid sessions ≤ platform clicks × 1.05.
+- **Vars** (`dbt_project.yml`): `ga4_source`, `ga4_project`, `ga4_dataset`, `ga4_lookback_days`,
+  `attribution_lookback_days`, `ga4_start_date`. Raw sources have freshness checks: warn after 26h,
+  error after 50h (`dbt source freshness`).
