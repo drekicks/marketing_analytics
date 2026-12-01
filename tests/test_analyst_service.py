@@ -87,9 +87,9 @@ def test_each_question_is_routed_once(monkeypatch, ask_analyst_calls):
     calls: list[str] = []
     real_route_question = router_module.route_question
 
-    def counting_route_question(question):
+    def counting_route_question(question, *args):
         calls.append(question)
-        return real_route_question(question)
+        return real_route_question(question, *args)
 
     monkeypatch.setattr(analyst_service, "route_question", counting_route_question)
 

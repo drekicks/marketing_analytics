@@ -39,10 +39,15 @@ See `.env.example`.
   message-box command button, made one-click by `public/chainlit_ui.js` (`custom_js`). `app/ui/cli.py` and `main.py` are the CLI. UIs stay thin: logic belongs in `app/services/`.
 - Chainlit branding (ClariMotive): `public/theme.json` (colors/fonts), `public/logo_*.svg` + `public/favicon.svg`
   (placeholder wordmark; sources in `assets/brand/` with the site's `styles.css`), `public/custom.css`, and `[UI]` in `.chainlit/config.toml`.
-- `app/services/analyst_service.py::process_analyst_question`: the UI-agnostic orchestrator.
+- `app/services/analyst_service.py::process_analyst_question`: the UI-agnostic orchestrator. `business_mode` is
+  `router.CRM_MODE` (default, the CRM offer tests) or `router.DIGITAL_MODE` (the B2B lead-gen client); the two are never blended.
   `app/services/summary_service.py::generate_executive_summary` is the one summary path (buttons in every UI and typed
   "executive summary" requests, routed as `context_type="executive_summary"`).
-- `app/config/router.py::route_question`: keyword router → `RouteResult(context_type, analysis_type, campaign_ids, visualization_request)`.
+- `app/config/router.py::route_question(question, business_mode)`: keyword router → `RouteResult(context_type, analysis_type, campaign_ids, visualization_request)`.
+  Digital mode → `context_type="digital"` (channel / campaign / email_funnel / attribution / freshness), definitions to RAG,
+  never customer SQL. CRM mode returns `mode_hint` (no LLM call) for digital-only terms (`DIGITAL_ONLY_PATTERN`).
+- `app/ai/digital_context_builder.py` + `app/ai/digital_signals.py`: digital context and pre-computed rankings
+  (`prompts/digital_analyst_guidelines.md`, `prompts/digital_executive_summary.md`).
 - `app/ai/analyst_chat.py::ask_analyst`: builds context, fills `prompts/analyst_guidelines.md`, calls the LLM.
 - `app/ai/context_builder.py`: DataFrame rows → labelled text for the LLM. `app/ai/insight_signals.py` holds the pre-computed rankings.
 - `app/ai/llm_client_api.py`: all OpenAI calls. `generate_analysis(prompt, purpose="answer"|"summary")` and `generate_json`

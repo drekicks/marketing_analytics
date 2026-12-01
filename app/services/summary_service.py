@@ -16,3 +16,15 @@ def generate_executive_summary(campaign_id: str) -> str:
         variables={"campaign_metrics": context},
     )
     return generate_analysis(prompt, purpose="summary")
+
+
+def generate_digital_executive_summary() -> str:
+    """Executive summary of the digital client (last 28 days), with the summary model."""
+    from app.ai.digital_context_builder import build_digital_context
+    from app.utils.data_loader import get_digital_data
+
+    prompt = build_prompt(
+        template=load_prompt("digital_executive_summary"),
+        variables={"digital_context": build_digital_context(get_digital_data())},
+    )
+    return generate_analysis(prompt, purpose="summary")
