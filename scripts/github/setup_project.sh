@@ -371,7 +371,9 @@ EOF
 ### Acceptance criteria
 - [ ] `if: failure()` step opens or comments on a `pipeline-failure` issue (step name + run link only)
 - [ ] Monthly keepalive re-enables the workflow via the REST API (public repos pause schedules after 60 days of inactivity)
-- [ ] Secrets: `GCP_SA_KEY` (BigQuery Job User + Data Editor on one dataset), `GCP_PROJECT`, `GA4_DATASET`, `DB_*`, `PIPELINE_DB_USER/PASSWORD`; documented in the README
+- [ ] Keyless Google Cloud auth: Workload Identity Federation pool, provider and `ga4-pipeline` binding (plan Appendix A step 9); no stored key
+- [ ] Repo variables `GCP_PROJECT`, `GA4_DATASET`, `GCP_WIF_PROVIDER`, `GCP_SERVICE_ACCOUNT`; secrets `DB_*`, `PIPELINE_DB_USER/PASSWORD`; documented in the README
+- [ ] A run from a fork or another repo cannot obtain a Google token
 - [ ] A sample run log contains no secrets or row data
 - [ ] A forced failure produces the alert issue
 

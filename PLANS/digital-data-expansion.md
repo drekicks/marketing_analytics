@@ -235,19 +235,20 @@ Any failed step stops the job.
 
 | Service | Limit that matters | Expected use | Monthly cost |
 |---|---|---|---|
-| BigQuery sandbox (no card) | 10 GB storage, 1 TB queries/month, tables expire after 60 days, no DML (load jobs are fine) | <0.5 GB, <1 GB scanned | $0 |
-| Neon Free | 0.5 GB per project, about 100 CU-hours/month, autosuspend | ~0.3 GB steady state with retention; daily job about 5 min of compute | $0 (paid tier only if you outgrow it) |
+| BigQuery free tier (billing enabled, so not the sandbox) | 10 GB storage and 1 TB queries free each month; no forced table expiry; DML allowed | <0.5 GB, <1 GB scanned | $0 expected; a $5 budget alert is set as a guard |
+| Neon (current plan) | Branch logical size limit 1 GB (checked: project `ai_analytics_app`, database currently 112 MB) | ~0.3 GB added at steady state with retention; daily job about 5 min of compute | $0 extra |
 | GitHub Actions | Free and unlimited on public repos (this repo is public); schedules pause after 60 days without repo activity | ~5–8 min/day ≈ 200 min/month | $0 |
 | Render | Existing Chainlit starter service | unchanged | unchanged (~$7) |
 | OpenAI | Only the app; slightly larger context in digital mode | small increase | ~cents to a few $ |
 
 **Secrets:**
 - In GitHub repo secrets:
-  - `GCP_SA_KEY`: a service account with BigQuery Job User plus Data Editor on **one** dataset.
-  - `GCP_PROJECT`, `GA4_DATASET`.
   - `DB_*` for the owner role (dbt), plus `PIPELINE_DB_USER/PASSWORD` (loader role).
+- **Google Cloud is keyless, through Workload Identity Federation** (the org blocks key creation; see Appendix A).
+  - Repository *variables* hold `GCP_PROJECT`, `GA4_DATASET`, `GCP_WIF_PROVIDER` and `GCP_SERVICE_ACCOUNT`. None of them are secrets.
+  - The service account `ga4-pipeline` has BigQuery Job User plus Data Editor on **one** dataset.
+  - Only workflows from this repo can use it, enforced by the provider's attribute condition.
 - OpenAI is not needed in the pipeline. App secrets stay in Render and `.env`.
-- Stretch: replace the key with Workload Identity Federation (keyless).
 
 **Alerts:**
 - GitHub emails on failure by default.
@@ -331,7 +332,7 @@ Effort: S ≤ ½ day, M = 1–2 days, L = 3–4 days. Each story is one issue wi
 10. *epic:daily-refresh*, **M**. 3-day lookback, missing-day "waiting" status, backfill inputs, and the `ops.pipeline_runs` log.
     - ACs: a 7-day backfill gives the same counts as two runs; a missing day exits cleanly.
 11. *epic:daily-refresh*, **S**. Failure alert issue, least-privilege secrets, and documented secret setup.
-    - ACs: a forced failure opens or comments on the `pipeline-failure` issue; the monthly keepalive step re-enables the workflow (checked with a manual dispatch); no secret or row data appears in a sample run log.
+    - ACs: Workload Identity Federation pool, provider and service-account binding created (Appendix A step 9); the workflow authenticates with no stored key; a run from a fork or another repo cannot obtain a token; a forced failure opens or comments on the `pipeline-failure` issue; the monthly keepalive step re-enables the workflow (checked with a manual dispatch); no secret or row data appears in a sample run log.
 12. *epic:daily-refresh*, **S**. 45-day raw retention plus a size check step.
     - ACs: the step logs table sizes; the database stays under 0.4 GB.
 
@@ -369,9 +370,14 @@ Effort: S ≤ ½ day, M = 1–2 days, L = 3–4 days. Each story is one issue wi
    - whether returning visitors give enough multi-session paths for multi-touch to differ from last-click
 2. **Resolved: lead value varies.** It uses generator config if supported, otherwise the `lead_value_tiers` seed by team_size (§1a). Remaining risk: the generator may not emit `team_size` for enough converting visitors. The spike checks coverage, and if it is under ~30%, the lead_source tiers are used instead.
 3. **Resolved: the campaign-level email funnel is enough for v1.**
-4. **Logical replication:** Neon publishes `campaign_results` with no replica identity, so DELETEs fail there. If the publication is `FOR ALL TABLES`, the new raw tables need primary keys (planned) or `replica identity full`. This needs checking in Neon before Sprint 1 story 3.
+4. **Checked 2026-11-30: logical replication.** The Neon project `ai_analytics_app` has publication `fivetran_pub` with `FOR ALL TABLES` (insert/update/delete), so **every new table is published automatically**. Postgres then rejects UPDATE/DELETE on any table without a replica identity. Required:
+   - **Raw tables** (`raw_ga4.events`, `raw_digital.*`, `ops.pipeline_runs`): a primary key (planned). That covers the idempotent delete+insert and the 45-day retention delete.
+   - **dbt incremental models with delete+insert** (`int_ga4__sessions`, and any later incremental model): reuse the existing pattern in `models/marts/customer_analytic_layer.sql`, a `pre_hook`/`post_hook` that runs `alter table {{ this }} replica identity full` on Postgres. Put it in a small macro so each model doesn't copy it.
+   - **Table and view materializations** need nothing.
+   - **Fivetran is no longer used (confirmed 2026-11-30).** Dropping `fivetran_pub` would remove this constraint for the whole repo, including the weekly generator's insert-only workaround. It is **not dropped yet**. That needs your explicit go-ahead, and first a check that no replication slot still uses it (`select slot_name, active from pg_replication_slots`).
+   - **Keep the primary keys and hooks either way.** They cost nothing, and they keep the models safe on any Postgres that has a publication.
 5. **dbt mart tables are rebuilt before their own tests run.** The design puts data checks upstream; full write-audit-publish is a stretch.
-6. **BigQuery sandbox tables expire after 60 days.** That is fine because Neon holds history and regeneration is deterministic, but backfills older than 60 days must regenerate first.
+6. **Resolved: billing is enabled, so this is the free tier, not the sandbox.** There is no forced 60-day expiry. The dataset uses a 90-day default table expiration to keep storage small; Neon holds history and regeneration is deterministic. A $5 budget alert warns about any unexpected spend. Budgets alert but don't cap spending.
 7. **Neon free storage (0.5 GB):** retention plus volume tuning should hold. If you'd rather keep all raw events, budget for a paid Neon tier.
 8. **Resolved: the repo is public.** GitHub Actions minutes are free, which keeps the monthly cost at $0 plus the existing Render service. Being public also brings three consequences that the plan covers:
    - **GitHub turns off scheduled workflows in public repos after 60 days with no repository activity.** A data-only pipeline doesn't commit, so it could quietly stop. Mitigation (story 11):
@@ -381,6 +387,55 @@ Effort: S ≤ ½ day, M = 1–2 days, L = 3–4 days. Each story is one issue wi
    - **Pull requests from forks never receive secrets.** The daily workflow runs only on `schedule` and `workflow_dispatch`, never on `pull_request`.
 9. **Weekly and daily dbt builds overlap:** shared concurrency group (planned).
 10. **Timezones:** GA4 dates are in the property's timezone (Chicago) and the job runs in UTC. D = yesterday in Chicago.
+
+## Appendix A: Google Cloud setup (web console, before Sprint 1 story 1)
+
+1. **Project.** In console.cloud.google.com, open the project picker, choose **New project**, name it (for example `clarimotive-ga4-demo`) and note the generated **Project ID**. Then link it to your billing account: **Billing → Link a billing account**.
+2. **BigQuery API.** In **APIs & Services → Library**, search "BigQuery API" and check that it shows **Enabled**. New projects usually have it on.
+3. **Budget alert.** In **Billing → Budgets & alerts → Create budget**:
+   - scope: this project only
+   - amount: $5
+   - alert thresholds: 50%, 90% and 100%, emailed to you
+4. **Dataset.** In **BigQuery Studio**, open the ⋮ menu next to the project ID and choose **Create dataset**:
+   - ID: `ga4_synth`
+   - location: **Multi-region US**
+   - default table expiration: **enabled, 90 days**
+
+   The generator never creates the dataset itself.
+5. **Service account.** In **IAM & Admin → Service accounts → Create service account**:
+   - name: `ga4-pipeline`
+   - project role: **BigQuery Job User** only
+   - then **Done**
+6. **Dataset-only write access.** In BigQuery, open `ga4_synth` and choose **Sharing → Permissions → Add principal**. Enter the service account email (`ga4-pipeline@<project-id>.iam.gserviceaccount.com`) with the role **BigQuery Data Editor**. This scope is narrower than a project-wide grant.
+7. **No key file (decided).** The organization enforces `iam.managed.disableServiceAccountKeyCreation` (Secure by Default), so the pipeline is **keyless**. You act as the service account through impersonation:
+   - **Enable the API:** in **APIs & Services → Library**, enable **IAM Service Account Credentials API**.
+   - **Let yourself impersonate:** in **IAM & Admin → Service accounts → ga4-pipeline → Permissions → Grant access**, add your own Google account with the role **Service Account Token Creator**.
+8. **Local login and smoke test** (Git Bash; install the SDK once with `winget install Google.CloudSDK`, then restart PyCharm):
+   ```bash
+   gcloud auth login
+   gcloud config set project <project-id>
+   gcloud auth application-default login --impersonate-service-account=ga4-pipeline@<project-id>.iam.gserviceaccount.com
+   pip install google-cloud-bigquery
+   python -c "from google.cloud import bigquery as b; c=b.Client(project='<project-id>'); print(c.get_dataset('ga4_synth').full_dataset_id); print(list(c.query('select 1 as ok').result()))"
+   ```
+   - Expected output: `<project-id>:ga4_synth`, then a row containing 1.
+   - `ga4synth` and the extract script use these same Application Default Credentials, so nothing else changes locally.
+   - Do not set `GOOGLE_APPLICATION_CREDENTIALS`.
+9. **GitHub Actions: Workload Identity Federation** (done in Sprint 3, story 11). GitHub's OIDC token is exchanged for short-lived Google credentials, so there is no stored key.
+   - **Pool:** in **IAM & Admin → Workload Identity Federation → Create pool**, create pool `github` with an OIDC provider `github-actions`.
+     - Issuer: `https://token.actions.githubusercontent.com`.
+     - Attribute mapping: `google.subject=assertion.sub` and `attribute.repository=assertion.repository`.
+     - Attribute condition: `assertion.repository == 'drekicks/marketing_analytics'`.
+   - **Service account access:** on `ga4-pipeline`, grant **Workload Identity User** to `principalSet://iam.googleapis.com/projects/<project-number>/locations/global/workloadIdentityPools/github/attribute.repository/drekicks/marketing_analytics`.
+   - **Workflow:** set `permissions: id-token: write` and `contents: read`, then add the step `google-github-actions/auth@v2` with `workload_identity_provider` and `service_account`.
+10. **Record for later:**
+    - Project ID
+    - project number
+    - dataset `ga4_synth`
+    - the service account email
+    - the WIF provider resource name (`projects/<number>/locations/global/workloadIdentityPools/github/providers/github-actions`)
+
+    None of these are secrets. They go in GitHub **repository variables**, not secrets.
 
 ## 9. Verification (per sprint)
 
