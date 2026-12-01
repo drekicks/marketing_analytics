@@ -32,6 +32,28 @@ class CampaignData:
     unique_campaigns: pd.DataFrame
 
 
+@dataclass(frozen=True)
+class DigitalData:
+    """The digital lead-gen demo client (GA4 + email + paid), separate from the CRM campaigns.
+
+    summary: digital_campaign_summary, one row per period (last_28_days, all_time) x
+        channel_group x campaign_key, with base counts and ratios. Sum counts, never ratios.
+    freshness: digital_data_freshness, one row per source (ga4, email, paid).
+    """
+
+    summary: pd.DataFrame
+    freshness: pd.DataFrame
+
+
+# DigitalData field -> dbt mart (also the SQL extract name and the demo CSV name).
+DIGITAL_MARTS = {
+    "summary": "digital_campaign_summary",
+    "freshness": "digital_data_freshness",
+}
+_DIGITAL_DATE_COLUMNS = ("period_start", "period_end", "first_data_date", "last_data_date")
+_DIGITAL_TIMESTAMP_COLUMNS = ("last_loaded_at", "marts_built_at")
+
+
 def load_csv_data() -> tuple[
     pd.DataFrame,
     pd.DataFrame,
@@ -186,6 +208,68 @@ def get_campaign_data() -> CampaignData:
 
 
 def clear_campaign_data_cache() -> None:
-    """Drop cached datasets so the next get_campaign_data() reloads them."""
+    """Drop cached datasets (CRM and digital) so the next get_*_data() call reloads them."""
     with _cache_lock:
         _cache.update(_EMPTY_CACHE)
+        _digital_cache.update(_EMPTY_DIGITAL_CACHE)
+
+
+# --- digital demo client ----------------------------------------------------
+
+
+def _normalize_digital(frames: dict[str, pd.DataFrame]) -> DigitalData:
+    """Give dates and timestamps the same types in CSV and Postgres mode."""
+    for frame in frames.values():
+        for column in _DIGITAL_DATE_COLUMNS:
+            if column in frame.columns:
+                frame[column] = pd.to_datetime(frame[column]).dt.date
+        for column in _DIGITAL_TIMESTAMP_COLUMNS:
+            if column in frame.columns:
+                frame[column] = pd.to_datetime(frame[column], utc=True)
+    return DigitalData(**frames)
+
+
+def load_digital_csv_data() -> DigitalData:
+    """Read the digital demo snapshot (data/demo/digital_*.csv)."""
+    return _normalize_digital({
+        field: pd.read_csv(DEMO_DATA_DIR / f"{mart}.csv") for field, mart in DIGITAL_MARTS.items()
+    })
+
+
+def load_digital_postgres_data() -> DigitalData:
+    """Read the digital marts from ANALYTICS_SCHEMA (app/sql/digital_*.sql)."""
+    extracts = load_sql_extracts(list(DIGITAL_MARTS.values()))
+    return _normalize_digital({field: extracts[mart] for field, mart in DIGITAL_MARTS.items()})
+
+
+# Same lock and TTL as the CRM cache. The digital marts change once a day, so the
+# TTL alone keeps them current; clear_campaign_data_cache() also clears this cache.
+_EMPTY_DIGITAL_CACHE = {"source": None, "data": None, "loaded_at": 0.0}
+_digital_cache: dict = dict(_EMPTY_DIGITAL_CACHE)
+
+
+def get_digital_data() -> DigitalData:
+    """
+    Return the digital datasets, loading them if the cache is empty or stale.
+
+    Like get_campaign_data(), call it where the data is used, never at import time.
+    """
+    source = DATA_SOURCE
+
+    if source not in ("csv", "postgres"):
+        raise ValueError(
+            f"Unsupported DATA_SOURCE: {source}. "
+            "Use 'postgres' or 'csv'."
+        )
+
+    with _cache_lock:
+        cached = _digital_cache["data"]
+        if cached is not None and _digital_cache["source"] == source and (
+            source == "csv"
+            or time.monotonic() - _digital_cache["loaded_at"] < POSTGRES_CACHE_TTL_SECONDS
+        ):
+            return cached
+
+        data = load_digital_csv_data() if source == "csv" else load_digital_postgres_data()
+        _digital_cache.update(source=source, data=data, loaded_at=time.monotonic())
+        return data

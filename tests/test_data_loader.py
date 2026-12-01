@@ -1,7 +1,10 @@
 """get_campaign_data() must reload after the cache is cleared, so a running
 app picks up campaigns added to the database (e.g. by the weekly job)."""
 
+from datetime import date
+
 import pandas as pd
+import pytest
 
 from app.utils import data_loader
 
@@ -219,3 +222,105 @@ def test_csv_mode_never_checks(monkeypatch):
         assert calls == []
     finally:
         data_loader.clear_campaign_data_cache()
+
+
+# --- digital demo client ------------------------------------------------------
+
+
+def test_get_digital_data_reads_the_demo_snapshot():
+    data_loader.clear_campaign_data_cache()
+    data = data_loader.get_digital_data()
+    assert set(data.summary["period"]) == {"last_28_days", "all_time"}
+    assert set(data.freshness["source"]) == {"ga4", "email", "paid"}
+    # Dates are dates and load times are UTC timestamps in both modes.
+    assert isinstance(data.freshness["last_data_date"].iloc[0], date)
+    assert str(data.freshness["last_loaded_at"].dt.tz) == "UTC"
+    # Counts stay whole numbers so answers never say "173.0 sessions".
+    assert data.summary["sessions"].dtype.kind == "i"
+
+
+def test_demo_snapshot_all_time_spend_matches_the_paid_rows():
+    summary = data_loader.get_digital_data().summary
+    all_time = summary[summary["period"] == "all_time"]
+    paid = all_time[all_time["channel_group"].isin(["Paid Search", "Paid Social"])]
+    assert all_time["spend"].sum() == pytest.approx(paid["spend"].sum())
+    assert (all_time.loc[all_time["spend"] == 0, "cpa"].isna()).all()
+
+
+def _digital(marker):
+    return data_loader.DigitalData(
+        summary=pd.DataFrame({"campaign_key": [marker]}), freshness=pd.DataFrame({"source": ["ga4"]})
+    )
+
+
+def test_digital_postgres_data_is_cached_then_reloaded_after_ttl(monkeypatch):
+    calls = []
+    clock = [1000.0]
+    monkeypatch.setattr(data_loader, "DATA_SOURCE", "postgres")
+    monkeypatch.setattr(data_loader, "load_digital_postgres_data",
+                        lambda: calls.append(1) or _digital(f"load-{len(calls)}"))
+    monkeypatch.setattr(data_loader.time, "monotonic", lambda: clock[0])
+    data_loader.clear_campaign_data_cache()
+    try:
+        first = data_loader.get_digital_data()
+        clock[0] += data_loader.POSTGRES_CACHE_TTL_SECONDS - 1
+        assert data_loader.get_digital_data() is first and len(calls) == 1
+        clock[0] += 2
+        assert data_loader.get_digital_data().summary["campaign_key"].tolist() == ["load-2"]
+    finally:
+        monkeypatch.undo()
+        data_loader.clear_campaign_data_cache()
+
+
+def test_refresh_clears_the_digital_cache_too(monkeypatch):
+    calls = []
+    monkeypatch.setattr(data_loader, "load_digital_csv_data", lambda: calls.append(1) or _digital("x"))
+    data_loader.clear_campaign_data_cache()
+    try:
+        data_loader.get_digital_data()
+        data_loader.get_digital_data()
+        assert len(calls) == 1
+        data_loader.clear_campaign_data_cache()
+        data_loader.get_digital_data()
+        assert len(calls) == 2
+    finally:
+        monkeypatch.undo()
+        data_loader.clear_campaign_data_cache()
+
+
+def test_failed_digital_load_is_not_cached(monkeypatch):
+    attempts = []
+
+    def flaky():
+        attempts.append(1)
+        if len(attempts) == 1:
+            raise RuntimeError("Neon is waking up")
+        return _digital("ok")
+
+    monkeypatch.setattr(data_loader, "DATA_SOURCE", "postgres")
+    monkeypatch.setattr(data_loader, "load_digital_postgres_data", flaky)
+    data_loader.clear_campaign_data_cache()
+    try:
+        with pytest.raises(RuntimeError):
+            data_loader.get_digital_data()
+        assert data_loader.get_digital_data().summary["campaign_key"].tolist() == ["ok"]
+    finally:
+        monkeypatch.undo()
+        data_loader.clear_campaign_data_cache()
+
+
+def test_get_digital_data_rejects_unknown_source(monkeypatch):
+    monkeypatch.setattr(data_loader, "DATA_SOURCE", "excel")
+    with pytest.raises(ValueError, match="Unsupported DATA_SOURCE"):
+        data_loader.get_digital_data()
+
+
+def test_digital_export_refuses_an_incomplete_snapshot():
+    from app.extracts.digital_extract import validate_digital_extracts
+
+    good = data_loader.get_digital_data()
+    assert validate_digital_extracts(good.summary, good.freshness) == []
+    one_period = good.summary[good.summary["period"] == "all_time"]
+    assert validate_digital_extracts(one_period, good.freshness)
+    assert validate_digital_extracts(good.summary, good.freshness.iloc[:2])
+    assert validate_digital_extracts(pd.concat([good.summary, good.summary.iloc[:1]]), good.freshness)

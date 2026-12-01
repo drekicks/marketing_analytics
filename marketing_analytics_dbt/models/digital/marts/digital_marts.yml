@@ -42,3 +42,57 @@ models:
       - name: campaign_key
         data_tests:
           - not_null
+
+  - name: digital_campaign_summary
+    description: >
+      The app's digital context: period (last_28_days, all_time) x channel group x campaign, base counts
+      and ratios (CTR, CPC, CPA, pipeline ROAS, budget pacing, open rate, click-to-open, unsubscribe
+      rate, click-to-visit, engagement rate, lead rate). Sum counts, never ratios.
+    data_tests:
+      - dbt_utils.unique_combination_of_columns:
+          arguments:
+            combination_of_columns: ['period', 'channel_group', 'campaign_key']
+      - dbt_utils.expression_is_true:
+          arguments:
+            expression: "period_start <= period_end and days_with_data >= 1"
+      - dbt_utils.expression_is_true:
+          arguments:
+            expression: "coalesce(ctr, 0) between 0 and 1 and coalesce(open_rate, 0) between 0 and 1 and coalesce(click_to_open_rate, 0) between 0 and 1 and coalesce(unsubscribe_rate, 0) between 0 and 1 and coalesce(engagement_rate, 0) between 0 and 1"
+      - dbt_utils.expression_is_true:
+          arguments:
+            expression: "coalesce(cpc, 0) >= 0 and coalesce(cpa, 0) >= 0 and coalesce(pipeline_roas, 0) >= 0 and coalesce(lead_rate, 0) >= 0 and coalesce(budget_pacing, 0) >= 0"
+      - dbt_utils.expression_is_true:
+          arguments:
+            expression: "(leads = 0 and lead_value_source is null) or (leads > 0 and lead_value_source is not null)"
+    columns:
+      - name: period
+        data_tests:
+          - not_null
+          - accepted_values:
+              arguments:
+                values: ['last_28_days', 'all_time']
+      - name: channel_group
+        data_tests:
+          - not_null
+      - name: campaign_key
+        data_tests:
+          - not_null
+      - name: lead_value_source
+        description: How pipeline was valued - generator (the lead's own value), tier_default, or mixed.
+
+  - name: digital_data_freshness
+    description: One row per digital source (ga4, email, paid) with its data range and last load time.
+    columns:
+      - name: source
+        data_tests:
+          - unique
+          - not_null
+          - accepted_values:
+              arguments:
+                values: ['ga4', 'email', 'paid']
+      - name: last_data_date
+        data_tests:
+          - not_null
+      - name: last_loaded_at
+        data_tests:
+          - not_null
