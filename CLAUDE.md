@@ -15,6 +15,7 @@ streamlit run streamlit_app.py         # web app (hosted demo entry point)
 chainlit run chainlit_app.py           # chat app (pip install -r requirements-chainlit.txt; Python ≤ 3.13, nest_asyncio breaks on 3.14; Render via render.yaml)
 python main.py                         # CLI version (README's `python -m app.main` is wrong)
 python -m app.extracts.campaign_extract     # validate + re-export data/demo/*.csv from the marts (overwrites demo data)
+python -m app.extracts.digital_extract      # same for data/demo/digital_*.csv (after dbt build --select +digital)
 python -m app.utils.knowledge_ingestion     # rebuild ai.knowledge_chunks embeddings (TRUNCATEs table)
 python -m tools.synthetic_data_creation.campaign_generation --dry-run   # weekly random campaign → Neon raw tables (drop --dry-run to load)
 cd marketing_analytics_dbt && dbt build --target neon   # see profiles.example.yml; NEON_DB_* env vars
@@ -58,6 +59,8 @@ See `.env.example`.
   every `CAMPAIGN_CHECK_SECONDS` (default 60, `app/sql/campaign_list_version.sql`) that reloads when the list changes;
   `clear_campaign_data_cache()` backs the Refresh Data buttons). Call it inside functions,
   never import DataFrames at module level, or new campaigns won't appear until a restart. Customer-level data is queried from Neon, not loaded.
+  `get_digital_data()` → `DigitalData(summary, freshness)` (digital lead-gen client: marts `digital_campaign_summary`,
+  `digital_data_freshness`) uses the same lock/TTL; `clear_campaign_data_cache()` clears both. Sum digital counts, never ratios.
 - `app/visualization/`: matplotlib PNG charts (`chart_dispatcher`) and their text equivalents (`chart_builder`).
 - `prompts/*.md`: prompt templates using `{{placeholder}}` syntax (filled by `app/ai/prompt_builder.py`).
 - `tools/synthetic_data_creation/campaign_generation.py`: weekly synthetic campaign generator (results + exactly one goal per campaign

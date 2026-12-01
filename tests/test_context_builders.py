@@ -45,12 +45,33 @@ CAMPAIGN_MART_COLUMNS = [
 ]
 
 
+# Digital marts (marketing_analytics_dbt/models/digital/marts/).
+DIGITAL_SUMMARY_MART_COLUMNS = [
+    "period", "period_start", "period_end", "channel_group", "campaign_key", "campaign_name",
+    "channel", "days_with_data", "budget", "spend", "impressions", "platform_clicks",
+    "platform_conversions", "email_sends", "email_delivered", "email_unique_opens",
+    "email_unique_clicks", "email_unsubscribes", "sessions", "engaged_sessions", "form_starts",
+    "form_submits", "leads", "pipeline_value", "lead_value_source", "ctr", "cpc", "cpa",
+    "pipeline_roas", "budget_pacing", "open_rate", "click_to_open_rate", "unsubscribe_rate",
+    "click_to_visit_rate", "engagement_rate", "lead_rate",
+]
+
+DIGITAL_FRESHNESS_MART_COLUMNS = [
+    "source", "first_data_date", "last_data_date", "days_with_data", "last_loaded_at",
+    "marts_built_at",
+]
+
+
 def test_demo_csv_columns_match_dbt_marts():
     segment_csv = pd.read_csv(DEMO_DATA_DIR / "campaign_segment_summary.csv", nrows=0)
     summary_csv = pd.read_csv(DEMO_DATA_DIR / "campaign_summary.csv", nrows=0)
+    digital_summary_csv = pd.read_csv(DEMO_DATA_DIR / "digital_campaign_summary.csv", nrows=0)
+    digital_freshness_csv = pd.read_csv(DEMO_DATA_DIR / "digital_data_freshness.csv", nrows=0)
 
     assert list(segment_csv.columns) == SEGMENT_MART_COLUMNS
     assert list(summary_csv.columns) == CAMPAIGN_MART_COLUMNS
+    assert list(digital_summary_csv.columns) == DIGITAL_SUMMARY_MART_COLUMNS
+    assert list(digital_freshness_csv.columns) == DIGITAL_FRESHNESS_MART_COLUMNS
 
 
 @pytest.mark.parametrize("campaign_id", CAMPAIGN_IDS)
