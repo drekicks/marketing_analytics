@@ -1,0 +1,13 @@
+event_name,funnel_step,funnel_stage,is_conversion,conversion_type
+session_start,1,visit,false,
+first_visit,,,false,
+page_view,,,false,
+user_engagement,,,false,
+scroll,,,false,
+click,,,false,
+view_search_results,,,false,
+newsletter_signup,,,true,micro
+pricing_calculator_use,,,true,micro
+form_start,2,form_start,false,
+form_submit,3,form_submit,false,
+generate_lead,4,lead,true,lead

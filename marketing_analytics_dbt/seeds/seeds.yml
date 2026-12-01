@@ -1,0 +1,110 @@
+version: 2
+
+# Digital lead-gen demo client: business rules kept as data, not SQL (plan section 3a).
+
+seeds:
+  - name: digital_campaign_calendar
+    description: >
+      Single source of truth for digital campaigns. GA4 UTMs, email and paid data all use these
+      keys; tests/test_digital_campaign_calendar.py checks the GA4 generator config against it.
+      An empty end_date means the campaign is always on.
+    columns:
+      - name: campaign_key
+        description: lower(trim(utm_campaign)). Join key with date across GA4, email and paid.
+        data_tests:
+          - unique
+          - not_null
+      - name: channel
+        description: Generator channel (paid_search, paid_social, email).
+        data_tests:
+          - not_null
+          - accepted_values:
+              arguments:
+                values: ['paid_search', 'paid_social', 'email']
+      - name: utm_campaign
+        data_tests:
+          - unique
+          - not_null
+      - name: start_date
+        data_tests:
+          - not_null
+      - name: daily_budget
+        description: Planned paid spend per day in USD; empty for email.
+    data_tests:
+      - dbt_utils.expression_is_true:
+          arguments:
+            expression: "end_date is null or end_date >= start_date"
+      - dbt_utils.expression_is_true:
+          arguments:
+            expression: "daily_budget is null or daily_budget > 0"
+
+  - name: ga4_event_map
+    description: >
+      GA4 event names mapped to the lead funnel. funnel_step orders session_start, form_start,
+      form_submit and generate_lead; generate_lead is the only lead conversion.
+    columns:
+      - name: event_name
+        data_tests:
+          - unique
+          - not_null
+      - name: funnel_step
+        data_tests:
+          - unique
+      - name: is_conversion
+        data_tests:
+          - not_null
+      - name: conversion_type
+        data_tests:
+          - accepted_values:
+              arguments:
+                values: ['lead', 'micro']
+    data_tests:
+      - dbt_utils.expression_is_true:
+          arguments:
+            expression: "(is_conversion and conversion_type is not null) or (not is_conversion and conversion_type is null)"
+
+  - name: utm_channel_rules
+    description: >
+      Source/medium to channel group. Match on lower(trim()) values; the lowest rule_order that
+      matches wins, '*' matches anything, and rule 99 catches the rest as Unassigned. An empty
+      normalized_source keeps the cleaned source. Staging also maps medium '(none)' and
+      '(not set)' to null.
+    columns:
+      - name: rule_order
+        data_tests:
+          - unique
+          - not_null
+      - name: channel_group
+        data_tests:
+          - not_null
+          - accepted_values:
+              arguments:
+                values: ['Paid Search', 'Paid Social', 'Email', 'Organic Search', 'Organic Social',
+                         'Referral', 'Direct', 'Unassigned']
+    data_tests:
+      - dbt_utils.unique_combination_of_columns:
+          arguments:
+            combination_of_columns: ['utm_source', 'utm_medium']
+
+  - name: lead_value_tiers
+    description: >
+      Deal-size tiers for lead value. The GA4 generator sets each lead's value directly
+      (80/150/400/900), so this seed labels a value with its tier and team-size band; it is
+      also the fallback if a future source sends leads without a value (expected_value).
+      A value v is in a tier when min_value <= v < max_value.
+    columns:
+      - name: tier_order
+        data_tests:
+          - unique
+          - not_null
+      - name: deal_size_tier
+        data_tests:
+          - unique
+          - not_null
+    data_tests:
+      - dbt_utils.expression_is_true:
+          arguments:
+            expression: "min_value > 0 and max_value > min_value and expected_value > 0"
+      - dbt_utils.expression_is_true:
+          arguments:
+            expression: "expected_value >= min_value and expected_value < max_value"

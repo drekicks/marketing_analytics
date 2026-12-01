@@ -74,4 +74,7 @@ jobs:
       - name: dbt build
         if: ${{ inputs.dry_run != true }}
         working-directory: marketing_analytics_dbt
-        run: dbt build --target neon --profiles-dir ../.github/dbt
+        # dbt deps installs dbt_utils (packages.yml), which the seed tests use.
+        run: |
+          dbt deps
+          dbt build --target neon --profiles-dir ../.github/dbt
